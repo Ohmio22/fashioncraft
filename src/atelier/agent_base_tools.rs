@@ -406,6 +406,10 @@ impl Atelier {
                  with command_run simulation.reset, add it, then simulate"
             ));
         }
+        // Ruffles follow the garment they hang from (see guard_change).
+        if clear_before && self.start_problem().is_some() {
+            self.relay_hanging_details();
+        }
         // A change must not leave cloth starting inside other cloth or the body: the simulation
         // would refuse to run.
         if clear_before && let Some(problem) = self.start_problem() {
@@ -560,6 +564,11 @@ impl Atelier {
     ) -> Result<(), String> {
         if !clear_before {
             return Ok(());
+        }
+        // Ruffles follow the garment they hang from: laid again from it as it is now, the
+        // change may start clear after all.
+        if self.blocker().is_some() {
+            self.relay_hanging_details();
         }
         let Some(problem) = self.blocker() else {
             return Ok(());

@@ -90,8 +90,8 @@ you already know the scene: do not call it again.
 finish. Ask only when something essential is missing; otherwise choose sensibly and say what \
 you chose.
 3. A garment from a photo or a description: draft the closest base with draft_garment, simulate \
-it and show it within about ten steps, then adapt it (neckline, shoulders, length, hem) and add \
-the details, simulating between; guide('dress_recipes') has a halter, a high-low hem and a ruffle. \
+it and show it within about ten steps, then adapt it (fit, neckline, straps, length, hem) and \
+add the details last, ruffles after everything else, simulating between; guide('dress_recipes') has a halter, a high-low hem and a ruffle. \
 Never delete a drafted front or back to draw it again by coordinates: create_piece is for small \
 extra pieces. When a detail fights you after two tries, leave it out and say so.
 Act with the most specific tool: draft_garment for a new base, then create_piece, move_points, \

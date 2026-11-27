@@ -175,8 +175,11 @@ pub const TOPICS: &[(&str, &str, &str)] = &[
          move_points pieces [front, back] points [6, 7] dy_cm.\n\
          Ruffle or flounce: add_detail kind ruffle, segments the hem's segments of front and \
          back (any order), height_cm 12-25, fullness 1.5-2: it is gathered onto the hem and \
-         hangs below it, no place_piece. Add it once the hem's shape is done and before \
-         simulating (on a draped dress, command_run simulation.reset first).\n\
+         hangs below it, no place_piece. A second tier hangs from the first: segments \
+         [{piece: the first ruffle, segment: edge_3}]. Ruffles come last: settle the body's \
+         fit, neckline, straps and length first, simulated and checked, then add them (on a \
+         draped dress, command_run simulation.reset first). They follow the dress when it \
+         changes or is reset, laid again from its hem; never delete and add them again.\n\
          Then simulate 15 s, check_garment and one picture to compare with the photo.",
     ),
     (

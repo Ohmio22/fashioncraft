@@ -128,7 +128,10 @@ draw it again by coordinates. `guide('dress_recipes')` gives the drafted dress's
 segments and three recipes made of existing tools: a halter or cut-in shoulders (`move_points`
 with `pieces [front, back]`, scooped armholes), a high-low hem (a point added in the middle of each
 hem, moved up in front and down behind, rounded with `bend_segment`) and a ruffle (`add_detail`
-ruffle).
+ruffle), which comes last, once the body's fit, neckline and straps are settled. Ruffles are
+found from their seams and follow the garment: a reset lays them hanging from their hem again,
+and an edit of the dress under them on a drape lays them again from the new hem instead of being
+refused for starting inside them.
 
 **How long a job runs.** The Assistant works until the job is done: there is no limit on its
 steps. It is kept from wandering instead: every 15 steps without a simulation the model is told
