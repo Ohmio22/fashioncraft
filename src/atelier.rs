@@ -1488,7 +1488,12 @@ impl Atelier {
         p.state = None;
         p.mesh_signature = None;
         p.prearrange = false;
-        self.load(p)
+        if !self.load(p) {
+            return false;
+        }
+        // Ruffles have no place of their own on the body: they hang from their hem again.
+        self.relay_hanging_details();
+        true
     }
     fn remesh(&mut self) {
         let mut p = self.project.clone();

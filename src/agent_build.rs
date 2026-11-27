@@ -1126,6 +1126,88 @@ fn ruffle(template: &GarmentTemplate, args: &Value) -> Result<Build, String> {
     })
 }
 
+/// The ruffles hanging from the garment, as add_detail makes them: a four-point piece whose
+/// edge_1, whole, is gathered (eased) onto segments of other pieces. Ordered to be laid one
+/// after another: a ruffle hanging from another ruffle after it. They are found from the
+/// seams, so a saved project knows them too.
+pub fn hanging_details(template: &GarmentTemplate) -> Vec<Lay> {
+    let mut found: Vec<Lay> = Vec::new();
+    for seam in &template.seams {
+        let a = &seam.a;
+        if !seam.allow_ease
+            || seam.reverse_b
+            || !seam.a_tail.is_empty()
+            || a.edge.as_deref() != Some("edge_1")
+            || a.range != [0., 1.]
+        {
+            continue;
+        }
+        let Some(poly) = template
+            .panels
+            .iter()
+            .find(|p| p.id == a.panel)
+            .and_then(|p| p.polygon.as_ref())
+        else {
+            continue;
+        };
+        let chain: Vec<BoundaryRef> = std::iter::once(seam.b.clone())
+            .chain(seam.b_tail.iter().cloned())
+            .collect();
+        if poly.points.len() != 4
+            || chain
+                .iter()
+                .any(|r| r.panel == a.panel || r.range != [0., 1.])
+        {
+            continue;
+        }
+        let along = chain_length(template, &chain);
+        let Ok(length) = authoring::edge_length(poly, "edge_1") else {
+            continue;
+        };
+        if along <= 0. || length < along * 0.99 {
+            continue;
+        }
+        let starts = chain
+            .iter()
+            .map(|r| {
+                template
+                    .panels
+                    .iter()
+                    .find(|p| p.id == r.panel)
+                    .and_then(|p| segment(p, r.edge.as_deref()?).ok())
+                    .map_or(DVec2::ZERO, |(_, a, _)| a)
+            })
+            .collect();
+        found.push(Lay::Down {
+            piece: a.panel.clone(),
+            chain,
+            starts,
+            fullness: length / along,
+            fold: 0.06,
+        });
+    }
+    // Hosts first: a ruffle whose chain runs along another ruffle waits for it.
+    let mut ordered: Vec<Lay> = Vec::new();
+    while !found.is_empty() {
+        let pending: Vec<String> = found
+            .iter()
+            .filter_map(|l| match l {
+                Lay::Down { piece, .. } => Some(piece.clone()),
+                _ => None,
+            })
+            .collect();
+        let next = found
+            .iter()
+            .position(|l| match l {
+                Lay::Down { chain, .. } => chain.iter().all(|r| !pending.contains(&r.panel)),
+                _ => true,
+            })
+            .unwrap_or(0);
+        ordered.push(found.remove(next));
+    }
+    ordered
+}
+
 /// How far a sine wave `fold` long must swing to either side for its path to be `fullness`
 /// times as long as the line it follows.
 fn fold_amplitude(fullness: f64, fold: f64) -> f64 {
@@ -1954,6 +2036,40 @@ mod tests {
             .map(|v| x[v].y)
             .fold(f64::INFINITY, f64::min);
         assert!((top - bottom - 0.18).abs() < 0.02, "{top} {bottom}");
+    }
+
+    #[test]
+    fn ruffles_are_found_from_their_seams_hosts_first() {
+        let t = crate::garment::presets::dress(&Default::default(), 1).unwrap();
+        let upper = add_detail(
+            &t,
+            &json!({"kind": "ruffle", "height_cm": 14, "segments": [
+                {"piece": "front", "segment": "hem"}, {"piece": "back", "segment": "hem"}]}),
+        )
+        .unwrap();
+        let t = applied(&t, upper);
+        let first = t.panels.last().unwrap().id.clone();
+        let lower = add_detail(
+            &t,
+            &json!({"kind": "ruffle", "height_cm": 12, "fullness": 1.3,
+                    "segments": [{"piece": first, "segment": "edge_3"}]}),
+        )
+        .unwrap();
+        let t = applied(&t, lower);
+        let second = t.panels.last().unwrap().id.clone();
+        let found: Vec<(String, f64)> = hanging_details(&t)
+            .into_iter()
+            .map(|l| match l {
+                Lay::Down {
+                    piece, fullness, ..
+                } => (piece, fullness),
+                _ => unreachable!(),
+            })
+            .collect();
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].0, first);
+        assert_eq!(found[1].0, second);
+        assert!((found[0].1 - 1.6).abs() < 1e-6 && (found[1].1 - 1.3).abs() < 1e-6);
     }
 
     #[test]

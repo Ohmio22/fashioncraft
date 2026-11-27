@@ -488,6 +488,51 @@ impl Atelier {
         Err(self.name_faces(&last))
     }
 
+    /// Lays the ruffles again, hanging from what they are sewn to as it is now: after a reset
+    /// (they have no place of their own on the body) or after the garment they hang from
+    /// changed shape. All of them together, checked to start clear, off the cloth by the
+    /// contact distance or further; if none works they stay as they were. Whether they moved.
+    pub(super) fn relay_hanging_details(&mut self) -> bool {
+        let lays = agent_build::hanging_details(&self.project.template);
+        if lays.is_empty() {
+            return false;
+        }
+        let body = self.scene.collider.surface.clone();
+        let base = self.settings.contact.radius * 2. + 0.002;
+        for clearance in [base, 2. * base, 4. * base] {
+            let mut candidate = self.scene.state.clone();
+            for lay in &lays {
+                let placed = agent_build::lay(
+                    &self.scene.garment,
+                    &candidate.x,
+                    lay,
+                    clearance,
+                    self.body_axis(),
+                );
+                for (v, p) in placed {
+                    if v < candidate.x.len() {
+                        candidate.x[v] = p;
+                        candidate.v[v] = DVec3::ZERO;
+                    }
+                }
+            }
+            if fashioncraft::vbd::VbdSolver::new(
+                self.scene.garment.clone(),
+                Some(&body),
+                &candidate,
+            )
+            .is_ok()
+            {
+                self.scene.state = candidate;
+                self.issue.invalidate();
+                self.generation += 1;
+                self.metrics = None;
+                return true;
+            }
+        }
+        false
+    }
+
     /// [`Self::start_problem`], kept for as long as nothing has changed (the check builds a
     /// solver).
     pub(super) fn blocker(&mut self) -> Option<String> {
