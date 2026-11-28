@@ -2597,6 +2597,16 @@ fn spanish(text: &str) -> Option<&'static str> {
         }
         "Full-speed falls" => "Caídas a toda velocidad",
         "Pause at rest" => "Pausar en reposo",
+        "Tool names under the icons" => "Nombres bajo los iconos",
+        "Keyboard shortcuts" => "Atajos de teclado",
+        "Quick" => "Rápido",
+        "Hint" => "Pista",
+        "Tools" => "Herramientas",
+        "Search…" => "Buscar…",
+        "No command has those keys or that name" => "Ninguna orden tiene esas teclas o ese nombre",
+        "The keys of the keyboard map chosen in Settings › Keyboard map. A tool shows its keys when you hover it, too." => {
+            "Las teclas del mapa elegido en Ajustes › Mapa de teclas. Cada herramienta muestra también sus teclas al pasar el ratón por encima."
+        }
         "Once the cloth has stayed still for half a second, the simulation pauses and stops redrawing, sparing the computer; it carries on by itself at the next change (an edit, a grab, a pose, a setting)" => {
             "Cuando la tela lleva medio segundo quieta, la simulación se pausa y deja de redibujar, para no cansar al ordenador; sigue sola al siguiente cambio (una edición, un tirón, una pose, un ajuste)"
         }

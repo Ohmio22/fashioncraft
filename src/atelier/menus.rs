@@ -429,6 +429,8 @@ const DISPLAY: &[Item] = &[
         ],
     ),
     Run("Isolate selection", C::IsolateSelection),
+    S,
+    Run("Tool names under the icons", C::ShowToolNames),
 ];
 
 const SETTINGS: &[Item] = &[
@@ -478,6 +480,7 @@ const WINDOW: &[Item] = &[
 const HELP: &[Item] = &[
     X(Custom::Coverage),
     S,
+    Run("Keyboard shortcuts", C::KeyboardShortcuts),
     Run("User manual", C::OpenUserManual),
     Run("What's new", C::OpenWhatsNew),
 ];
@@ -538,6 +541,7 @@ impl Atelier {
             C::ShowPins => display.pins,
             C::ShowInternalLines => display.internal_lines,
             C::ShowPieceNames => display.piece_names,
+            C::ShowToolNames => self.prefs.tool_names,
             C::MeasureBodyTape
             | C::MeasureBodyHeight
             | C::MeasureBodyGirth

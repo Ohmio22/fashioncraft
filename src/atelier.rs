@@ -172,6 +172,8 @@ mod settings;
 mod sewing_ui;
 #[path = "atelier/shapes_ui.rs"]
 mod shapes_ui;
+#[path = "atelier/shortcuts_ui.rs"]
+mod shortcuts_ui;
 #[path = "atelier/stage_settings.rs"]
 mod stage_settings;
 #[path = "atelier/steam_ui.rs"]
@@ -1004,6 +1006,8 @@ impl Atelier {
                 let display = &mut self.prefs.garment_display;
                 display.piece_names = !display.piece_names;
             }
+            Id::ShowToolNames => self.prefs.tool_names = !self.prefs.tool_names,
+            Id::KeyboardShortcuts => shortcuts_ui::open(ctx),
             Id::SmoothCurve => self.smooth_selected_points()?,
             Id::AddTape => self.tape_selected_line()?,
             Id::AutoSewing => self.auto_sew()?,
@@ -1975,6 +1979,7 @@ impl eframe::App for Atelier {
             self.scene_window(&ctx);
             self.obj_export_window(&ctx);
             self.print_window(&ctx);
+            self.shortcuts_window(&ctx);
             self.avatar_shape_window(&ctx);
             self.avatar_maker_window(&ctx);
             self.avatar_library_window(&ctx);

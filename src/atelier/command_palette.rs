@@ -182,6 +182,8 @@ fn aliases(id: CommandId) -> &'static str {
         OpenUserManual => "help user manual documentation guide readme",
         OpenWhatsNew => "help whats new changes changelog commits",
         ShowPieceNames => "show piece names labels 3d display",
+        ShowToolNames => "tool names labels icons toolbar show nombres herramientas",
+        KeyboardShortcuts => "keyboard shortcuts keys hotkeys cheat sheet atajos teclado",
         SmoothCurve => "smooth curve round points bezier handles",
         SplitSegment => "add point split line segment middle insert",
         AddTape => "tape stay stretch line segment reinforce",

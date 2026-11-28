@@ -83,6 +83,8 @@ pub(super) struct Preferences {
     /// Whether the simulation pauses itself, and stops redrawing, once the cloth has come to
     /// rest; it carries on at the next change.
     pub(super) sleep_at_rest: bool,
+    /// Each tool's name under its icon in the tool rows (Display › Tool names under the icons).
+    pub(super) tool_names: bool,
 }
 
 /// AI agents and the Assistant panel. API keys are not kept here: they go to the system's
@@ -204,6 +206,7 @@ impl Default for Preferences {
             printer_check_mm: Default::default(),
             print_cover: true,
             sleep_at_rest: true,
+            tool_names: false,
         }
     }
 }
