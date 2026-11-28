@@ -1010,7 +1010,9 @@ fn top_right(spec: &GarmentSpec, b: &Block, front: bool) -> Result<(Vec<Seg>, DV
     let mut path = Vec::new();
     match spec.straps {
         Straps::Sleeveless | Straps::WideStraps | Straps::ShortSleeves | Straps::LongSleeves => {
-            let a = match kind {
+            // The front's neckline sets the neck points of both pieces: the shoulder seams
+            // join where they lie.
+            let a = match spec.neckline {
                 Neckline::Boat => ((b.neck + b.shoulder) / 2.).max(b.neck),
                 Neckline::Sweetheart => b.neck + 0.025,
                 Neckline::Cowl => b.neck + 0.03,
