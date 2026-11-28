@@ -14,6 +14,10 @@ fitting mesh signature (`tests/cutting_data.rs`). Limits: a piece cut on the fol
 simulated as a half (no live symmetric edit); a renamed fold boundary is ignored, not migrated;
 imported drill holes are still not kept (no drill-hole object in the model).
 
+The 2D board draws every piece's grain line with an arrow at each end, turned with the piece
+(`board_display::board_grain_line`, the export's `markings::grain_line`; toggle **Grain lines**
+in the view settings). The 1:1 PDF does not draw grain lines yet.
+
 ## Vicu, the Assistant's mascot — 28 November 2026
 
 `src/atelier/vicu.rs` draws the Assistant's vicuña (artwork in `assets/branding/vicu/`, see its

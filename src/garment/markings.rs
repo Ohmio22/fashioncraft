@@ -75,6 +75,27 @@ pub fn polyline_length(points: &[DVec2]) -> f64 {
     points.windows(2).map(|p| p[0].distance(p[1])).sum()
 }
 
+/// A piece's grain line in material coordinates (v down): through the middle of the
+/// outline's bounds, 60 % of the outline's extent along the grain, from its tail to its head
+/// in the warp's direction `(cos g, sin g)`. The DXF export and the 2D board draw this line.
+pub fn grain_line(outline: &[DVec2], degrees: f64) -> [DVec2; 2] {
+    let angle = degrees.to_radians();
+    let d = DVec2::new(angle.cos(), angle.sin());
+    let (lo, hi) = outline.iter().fold(
+        (DVec2::splat(f64::INFINITY), DVec2::splat(f64::NEG_INFINITY)),
+        |(lo, hi), p| (lo.min(*p), hi.max(*p)),
+    );
+    let centre = (lo + hi) * 0.5;
+    let (near, far) = outline
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), p| {
+            let s = (*p - centre).dot(d);
+            (a.min(s), b.max(s))
+        });
+    let half = (far - near) * 0.3;
+    [centre - d * half, centre + d * half]
+}
+
 /// The point at `distance` along a sampled polyline, measured from the first
 /// point. Returns `None` for a non-finite or negative distance. A distance at or
 /// beyond the sampled length returns the last point; callers validate the notch

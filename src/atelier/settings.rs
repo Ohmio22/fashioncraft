@@ -545,6 +545,7 @@ mod tests {
                 ruler_unit: super::super::board_guides::RulerUnit::Inch,
                 measurements: false,
                 white_sheet: true,
+                grain: false,
             },
             dt: 1.0 / 120.0,
             iterations: 24,

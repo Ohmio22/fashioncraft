@@ -3807,6 +3807,10 @@ fn spanish(text: &str) -> Option<&'static str> {
         "Images" => "Imágenes",
         "Add to piece" => "Añadir a la pieza",
         "Cutting" => "Corte",
+        "Grain lines" => "Líneas de hilo",
+        "Draws each piece's grain line with arrows at both ends, turned with the piece" => {
+            "Dibuja la línea de hilo de cada pieza con flechas en los dos extremos, girada con la pieza"
+        }
         "Cutting data" => "Datos de corte",
         "on the fold" => "al doblez",
         "On the fold" => "Al doblez",

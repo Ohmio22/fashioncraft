@@ -4,7 +4,7 @@
 use fashioncraft::{
     authoring,
     avatar::SurfaceMesh,
-    garment::{curves, polygon::PolygonPattern, template::Placement},
+    garment::{curves, markings, polygon::PolygonPattern, template::Placement},
 };
 use glam::DVec2;
 use serde::{Deserialize, Serialize};
@@ -33,6 +33,8 @@ pub(super) struct PatternDisplay {
     /// A white drafting sheet with tinted pieces instead of the neutral grey board with
     /// white pieces.
     pub(super) white_sheet: bool,
+    /// Each piece's grain line, with an arrow at each end.
+    pub(super) grain: bool,
 }
 
 /// The board's colours: background, grid lines, piece fill, selected and locked fills,
@@ -85,6 +87,7 @@ impl Default for PatternDisplay {
             ruler_unit: Default::default(),
             measurements: true,
             white_sheet: false,
+            grain: true,
         }
     }
 }
@@ -146,6 +149,38 @@ pub(super) fn segment_labels(polygon: &PolygonPattern) -> Vec<SegmentLabel> {
 pub(super) fn label_fits(length_m: f64, pixels_per_metre: f32, label_width_px: f32) -> bool {
     let on_screen = length_m * f64::from(pixels_per_metre);
     on_screen.is_finite() && on_screen >= f64::from(label_width_px) + 8.
+}
+
+/// A piece's grain line on the board, in board metres: the line the DXF export writes
+/// (`markings::grain_line`, through the middle of the outline along `grain_degrees`), carried
+/// with the piece by its board origin and its 2D rotation. Presentation only.
+pub(super) fn board_grain_line(
+    outline: &[DVec2],
+    grain_degrees: f64,
+    origin: DVec2,
+    rotation_degrees: f64,
+) -> Option<[DVec2; 2]> {
+    if outline.len() < 3 || !grain_degrees.is_finite() {
+        return None;
+    }
+    let line = markings::grain_line(outline, grain_degrees)
+        .map(|p| origin + authoring::rotate_2d(p, rotation_degrees));
+    (line[0].is_finite() && line[1].is_finite() && line[0].distance(line[1]) > 1e-9).then_some(line)
+}
+
+/// The two open arrowheads of a grain line drawn from `a` to `b` on screen, each as a
+/// three-point polyline (barb, tip, barb) with barbs `size` pixels long at 25° to the line:
+/// the head at `b` first, then the one at `a`.
+pub(super) fn grain_arrowheads(a: DVec2, b: DVec2, size: f64) -> [[DVec2; 3]; 2] {
+    let d = (b - a).normalize_or_zero();
+    let head = |tip: DVec2, back: DVec2| {
+        [
+            tip + authoring::rotate_2d(back, 25.) * size,
+            tip,
+            tip + authoring::rotate_2d(back, -25.) * size,
+        ]
+    };
+    [head(b, -d), head(a, d)]
 }
 
 /// Millimetre readout used on the board, one decimal like the rest of the board.
@@ -319,5 +354,70 @@ mod tests {
         let free = silhouette_uv(&surface, None);
         assert_eq!(free[0], DVec2::new(-0.2, 0.));
         assert!((free[2].y - 1.7).abs() < 1e-12);
+    }
+
+    fn degrees_of(d: DVec2) -> f64 {
+        d.y.atan2(d.x).to_degrees().rem_euclid(360.)
+    }
+
+    fn angle_gap(a: f64, b: f64) -> f64 {
+        let gap = (a - b).rem_euclid(360.);
+        gap.min(360. - gap)
+    }
+
+    /// The board's grain line runs along the piece's grain turned by its 2D rotation, to a
+    /// hundredth of a degree, through the middle of the piece wherever it sits on the board.
+    #[test]
+    fn the_board_grain_line_follows_the_grain_and_the_piece_rotation() {
+        let outline = [
+            DVec2::new(0., 0.),
+            DVec2::new(0.3, 0.),
+            DVec2::new(0.35, 0.5),
+            DVec2::new(-0.05, 0.5),
+        ];
+        let centre = DVec2::new(0.15, 0.25);
+        let origin = DVec2::new(1.2, -0.4);
+        for grain in [0., 45., 90., -30., 137.5] {
+            for rotation in [0., 15., 90., -72.25, 180.] {
+                let [a, b] = board_grain_line(&outline, grain, origin, rotation).unwrap();
+                let gap = angle_gap(degrees_of(b - a), grain + rotation);
+                assert!(
+                    gap < 0.01,
+                    "grain {grain}, rotation {rotation}: off by {gap}°"
+                );
+                let middle = (a + b) * 0.5;
+                let expected = origin + authoring::rotate_2d(centre, rotation);
+                assert!(middle.distance(expected) < 1e-12, "{middle} vs {expected}");
+            }
+        }
+        // 60 % of the outline's extent along the grain: vertical grain on a 0.5 m tall piece.
+        let [a, b] = board_grain_line(&outline, 90., DVec2::ZERO, 0.).unwrap();
+        assert!((a.distance(b) - 0.3).abs() < 1e-12);
+        // It is the line the DXF export writes, in the board frame.
+        assert_eq!(
+            board_grain_line(&outline, 30., DVec2::ZERO, 0.).unwrap(),
+            markings::grain_line(&outline, 30.)
+        );
+        assert!(board_grain_line(&outline[..2], 0., DVec2::ZERO, 0.).is_none());
+        assert!(board_grain_line(&outline, f64::NAN, DVec2::ZERO, 0.).is_none());
+    }
+
+    #[test]
+    fn grain_arrowheads_point_out_from_both_ends() {
+        let (a, b) = (DVec2::new(10., 10.), DVec2::new(110., 10.));
+        let [head, tail] = grain_arrowheads(a, b, 7.);
+        assert_eq!(head[1], b);
+        assert_eq!(tail[1], a);
+        for (tip, barbs, back) in [(b, [head[0], head[2]], -1.), (a, [tail[0], tail[2]], 1.)] {
+            for barb in barbs {
+                let d = barb - tip;
+                assert!((d.length() - 7.).abs() < 1e-9);
+                // Swept back along the line, 25° off it, one barb on each side.
+                assert!(d.x * back > 0.);
+                let off = angle_gap(degrees_of(d), degrees_of(DVec2::new(back, 0.)));
+                assert!((off - 25.).abs() < 1e-9, "{off}");
+            }
+            assert!((barbs[0].y - tip.y) * (barbs[1].y - tip.y) < 0.);
+        }
     }
 }
