@@ -1,11 +1,15 @@
-//! Patterns at 1:1 as a PDF: the print sheet's layout on one page, or tiled over framed pages
-//! of A4, Letter or A3, at 72/25.4 points per millimetre.
+//! Patterns at 1:1 as a PDF: a cover page with how to print, then the print sheet's layout on
+//! one page, tiled over framed pages, down a plotter roll or on a projector's black, at 72/25.4
+//! points per millimetre, with a test square on every page and an optional printer correction.
 use fashioncraft::{
     fitting::FittingProject,
     garment::{
         export,
         presets::GarmentKind,
-        print_pdf::{PAGE_MARGIN_MM, Paper, print_pattern_pdf},
+        print_pdf::{
+            PAGE_MARGIN_MM, Paper, PrintLanguage, PrintOptions, print_pattern_pdf,
+            printer_check_pdf,
+        },
     },
 };
 use std::path::PathBuf;
@@ -80,40 +84,101 @@ fn pages(objects: &[String]) -> Vec<((f64, f64), String)> {
     out
 }
 
+fn pdf(
+    template: &fashioncraft::garment::GarmentTemplate,
+    options: PrintOptions,
+) -> (Vec<u8>, fashioncraft::garment::print_pdf::PdfSummary) {
+    print_pattern_pdf(template, &options).unwrap()
+}
+
+fn no_cover(paper: Paper) -> PrintOptions {
+    PrintOptions {
+        cover: false,
+        ..PrintOptions::on(paper)
+    }
+}
+
+/// The blue test squares of a page's content: (number of squares, sides in mm).
+fn squares(body: &str) -> Vec<(f64, f64)> {
+    body.lines()
+        .filter(|l| l.starts_with("0.000 0.400 0.800 RG") && l.ends_with(" h S"))
+        .map(|l| {
+            let v: Vec<f64> = l.split(' ').filter_map(|w| w.parse().ok()).collect();
+            // r g b width and dash phase, then the x y pairs.
+            let coords: Vec<f64> = v[5..].to_vec();
+            let xs: Vec<f64> = coords.iter().step_by(2).copied().collect();
+            let ys: Vec<f64> = coords.iter().skip(1).step_by(2).copied().collect();
+            let span = |v: &[f64]| {
+                v.iter().copied().fold(f64::NEG_INFINITY, f64::max)
+                    - v.iter().copied().fold(f64::INFINITY, f64::min)
+            };
+            (span(&xs), span(&ys))
+        })
+        .collect()
+}
+
 #[test]
-fn a4_pages_tile_the_sheet_at_actual_size() {
+fn a4_starts_with_a_cover_then_tiles_the_sheet_at_actual_size() {
     let project = project();
     let template = &project.template;
     let (width, height) = sheet(template);
-    let (pdf, summary) = print_pattern_pdf(template, Paper::A4).unwrap();
+    let (bytes, summary) = pdf(template, PrintOptions::on(Paper::A4));
     let tile = (210. - 2. * PAGE_MARGIN_MM, 297. - 2. * PAGE_MARGIN_MM);
     assert_eq!(summary.columns, (width / tile.0).ceil() as usize);
     assert_eq!(summary.rows, (height / tile.1).ceil() as usize);
-    assert!(summary.pages >= 2 && summary.pages <= summary.rows * summary.columns);
-    let objects = objects(&pdf);
+    assert!(summary.cover);
+    assert!(summary.pattern_pages >= 2 && summary.pattern_pages <= summary.rows * summary.columns);
+    assert_eq!(summary.pages, summary.pattern_pages + 1);
+    let objects = objects(&bytes);
+    // PDF readers are asked not to shrink the pages to their printable area.
+    assert!(objects[0].contains("/ViewerPreferences << /PrintScaling /None >>"));
     assert!(objects[1].contains(&format!("/Count {}", summary.pages)));
-    assert!(objects[2].contains("/BaseFont /Helvetica"));
+    assert!(objects[2].contains("/BaseFont /Helvetica "));
+    assert!(objects[3].contains("/BaseFont /Helvetica-Bold"));
     let pages = pages(&objects);
     assert_eq!(pages.len(), summary.pages);
-    let mut names = std::collections::BTreeSet::new();
-    for (k, ((w, h), body)) in pages.iter().enumerate() {
+    for ((w, h), _) in &pages {
         // A4 in points.
         assert!((w - 210. * PT).abs() < 1e-3 && (h - 297. * PT).abs() < 1e-3);
-        // A frame to trim along, and the page's name.
+    }
+    // The cover: how to print, the test square, no frame.
+    let cover = &pages[0].1;
+    assert!(cover.contains("(Print at 100 % \\(actual size\\)."));
+    assert!(cover.contains("How the pages fit together"));
+    assert!(!cover.contains(" re S"));
+    assert!(squares(cover).len() == 2);
+    let mut names = std::collections::BTreeSet::new();
+    let mut matched = 0;
+    for (k, (_, body)) in pages.iter().enumerate().skip(1) {
+        // A frame to trim along, and the page's name and number among all the pages.
         assert!(body.contains(" re S"));
-        let label = &body[body.find("(").unwrap()..];
-        assert!(label.contains(&format!("page {} of {}", k + 1, summary.pages)));
-        let tile = &label[label.find("tile ").unwrap() + 5..];
-        names.insert(tile[..tile.find(' ').unwrap()].to_string());
+        // "·" is outside the 7-bit text the helpers keep: it reads "?".
+        let label = &body[body.find(&format!("({} ? ", template.name)).unwrap()..];
+        assert!(
+            label.contains(&format!("page {} of {}", k + 1, summary.pages)),
+            "{label}"
+        );
+        let name = &label[template.name.len() + 4..];
+        names.insert(name[..name.find(' ').unwrap()].to_string());
         // Millimetres drawn at 72/25.4 points each, y flipped.
         assert!(body.contains(&format!("{PT:.6} 0 0 {:.6}", -PT)));
+        // A 50 mm test square with a 1 inch one inside, on every page.
+        let mut sides = squares(body);
+        sides.sort_by(|a, b| a.0.total_cmp(&b.0));
+        assert_eq!(sides.len(), 2, "page {k}");
+        assert!((sides[0].0 - 25.4).abs() < 1e-3 && (sides[0].1 - 25.4).abs() < 1e-3);
+        assert!((sides[1].0 - 50.).abs() < 1e-3 && (sides[1].1 - 50.).abs() < 1e-3);
+        // Triangles on the sides that meet another page.
+        matched += usize::from(body.contains("0.350 0.350 0.350 rg"));
     }
-    assert_eq!(names.len(), summary.pages);
+    assert_eq!(names.len(), summary.pattern_pages);
     assert!(names.contains("A1"));
+    assert!(matched >= 2);
     // The 100 mm calibration ruler, from 20 to 120 mm, is on a page.
     assert!(pages.iter().any(|(_, b)| {
-        b.lines()
-            .any(|l| l.starts_with("0 0 0 RG 0.3 w [] 0 d 20.000 ") && l.contains(" m 120.000 "))
+        b.lines().any(|l| {
+            l.starts_with("0.000 0.000 0.000 RG 0.3 w [] 0 d 20.000 ") && l.contains(" m 120.000 ")
+        })
     }));
 }
 
@@ -122,46 +187,155 @@ fn one_sheet_holds_every_piece_outline_and_letter_and_a3_tile_too() {
     let project = project();
     let template = &project.template;
     let (width, height) = sheet(template);
-    let (pdf, summary) = print_pattern_pdf(template, Paper::Sheet).unwrap();
+    let (bytes, summary) = pdf(template, no_cover(Paper::Sheet));
     assert_eq!((summary.pages, summary.rows, summary.columns), (1, 1, 1));
-    let sheet_pages = pages(&objects(&pdf));
+    let sheet_pages = pages(&objects(&bytes));
     let ((w, h), body) = &sheet_pages[0];
     assert!((w - width * PT).abs() < 1e-3 && (h - height * PT).abs() < 1e-3);
     // No frame on one sheet; each piece's closed sewing outline and its label.
     assert!(!body.contains(" re S"));
     let outlines = body
         .lines()
-        .filter(|l| l.starts_with("0 0 0 RG 0.3 w [] 0 d") && l.ends_with(" h S"))
+        .filter(|l| l.starts_with("0.000 0.000 0.000 RG 0.3 w [] 0 d") && l.ends_with(" h S"))
         .count();
     assert_eq!(outlines, template.panels.len());
     for panel in &template.panels {
         assert!(body.contains(&format!("({} ? ", panel.id)));
     }
+    assert_eq!(squares(body).len(), 2);
     for (paper, size) in [(Paper::Letter, (215.9, 279.4)), (Paper::A3, (297., 420.))] {
-        let (pdf, summary) = print_pattern_pdf(template, paper).unwrap();
-        let pages = pages(&objects(&pdf));
+        let (bytes, summary) = pdf(template, PrintOptions::on(paper));
+        let pages = pages(&objects(&bytes));
         assert_eq!(pages.len(), summary.pages);
-        let ((w, h), _) = pages[0];
-        assert!((w - size.0 * PT).abs() < 1e-3 && (h - size.1 * PT).abs() < 1e-3);
+        for ((w, h), _) in &pages {
+            assert!((w - size.0 * PT).abs() < 1e-3 && (h - size.1 * PT).abs() < 1e-3);
+        }
     }
     // Fewer, larger pages on A3.
     assert!(
-        print_pattern_pdf(template, Paper::A3).unwrap().1.pages
-            < print_pattern_pdf(template, Paper::A4).unwrap().1.pages
+        pdf(template, PrintOptions::on(Paper::A3)).1.pattern_pages
+            < pdf(template, PrintOptions::on(Paper::A4)).1.pattern_pages
     );
+}
+
+#[test]
+fn print_shop_sheets_rolls_and_the_projector() {
+    let project = project();
+    let template = &project.template;
+    let (width, height) = sheet(template);
+    // A0: framed pages a print shop prints, the cover too, far fewer than on A3.
+    let (bytes, summary) = pdf(template, PrintOptions::on(Paper::A0));
+    assert_eq!(summary.pages, summary.pattern_pages + 1);
+    assert!(summary.pattern_pages < pdf(template, PrintOptions::on(Paper::A3)).1.pattern_pages);
+    for ((w, h), _) in pages(&objects(&bytes)) {
+        assert!((w - 841. * PT).abs() < 1e-3 && (h - 1189. * PT).abs() < 1e-3);
+    }
+    // A 24 inch roll: strips as wide as the roll and as long as the pattern; the cover on A4.
+    let (bytes, summary) = pdf(template, PrintOptions::on(Paper::Roll24));
+    let roll = pages(&objects(&bytes));
+    assert_eq!(roll.len(), summary.pages);
+    let ((cw, ch), cover) = &roll[0];
+    assert!((cw - 210. * PT).abs() < 1e-3 && (ch - 297. * PT).abs() < 1e-3);
+    assert!(cover.contains("(Ask the print shop"));
+    for ((w, h), _) in &roll[1..] {
+        assert!((w - 609.6 * PT).abs() < 1e-3);
+        assert!((h - (height + 2. * PAGE_MARGIN_MM) * PT).abs() < 1e-3);
+    }
+    assert_eq!(
+        summary.columns,
+        (width / (609.6 - 2. * PAGE_MARGIN_MM)).ceil() as usize
+    );
+    // The projector: one black page as large as the pattern with light lines, no cover.
+    let (bytes, summary) = pdf(template, PrintOptions::on(Paper::Projector));
+    assert_eq!((summary.pages, summary.cover), (1, false));
+    let projected = pages(&objects(&bytes));
+    let ((w, h), body) = &projected[0];
+    assert!((w - width * PT).abs() < 1e-3 && (h - height * PT).abs() < 1e-3);
+    assert!(body.contains("0.000 0.000 0.000 rg 0.000 0.000 m"));
+    assert!(body.contains("1.000 1.000 1.000 RG 0.5 w [] 0 d"));
+    assert!(body.contains("Projector: zoom until the test square measures 50 mm"));
+}
+
+#[test]
+fn a_printer_correction_scales_the_pattern_and_the_test_squares() {
+    let project = project();
+    let template = &project.template;
+    let (width, height) = sheet(template);
+    let measured = [102., 98.];
+    let options = PrintOptions {
+        measured_check_mm: measured,
+        ..no_cover(Paper::Sheet)
+    };
+    let (bytes, _) = pdf(template, options);
+    let page = pages(&objects(&bytes)).remove(0);
+    let ((w, h), body) = &page;
+    let scale = (100. / measured[0], 100. / measured[1]);
+    assert!((w - width * scale.0 * PT).abs() < 1e-3);
+    assert!((h - height * scale.1 * PT).abs() < 1e-3);
+    let mut sides = squares(body);
+    sides.sort_by(|a, b| a.0.total_cmp(&b.0));
+    assert!((sides[1].0 - 50. * scale.0).abs() < 1e-3 && (sides[1].1 - 50. * scale.1).abs() < 1e-3);
+    // The cover says so.
+    let options = PrintOptions {
+        measured_check_mm: measured,
+        ..PrintOptions::on(Paper::A4)
+    };
+    let (bytes, _) = pdf(template, options);
+    let cover = pages(&objects(&bytes)).remove(0).1;
+    assert!(cover.contains("(Corrected for your printer: across 98.0 %, down 102.0 %)"));
+    // A print further off than 10 % is not at 100 %: refused.
+    for bad in [[80., 100.], [100., 120.], [f64::NAN, 100.]] {
+        let options = PrintOptions {
+            measured_check_mm: bad,
+            ..PrintOptions::default()
+        };
+        assert!(print_pattern_pdf(template, &options).is_err(), "{bad:?}");
+    }
+}
+
+#[test]
+fn the_print_speaks_spanish_and_the_printer_check_page_has_its_square() {
+    let project = project();
+    let options = PrintOptions {
+        language: PrintLanguage::Spanish,
+        ..PrintOptions::on(Paper::A4)
+    };
+    let (bytes, _) = pdf(&project.template, options);
+    let all = pages(&objects(&bytes));
+    assert!(all[0].1.contains("(Imprime al 100 % \\(tama?o real\\)."));
+    assert!(all[1].1.contains(" ? p?gina 2 de "));
+    let check = printer_check_pdf(Paper::Letter, PrintLanguage::English);
+    let objects = objects(&check);
+    assert!(objects[0].contains("/PrintScaling /None"));
+    let only = pages(&objects);
+    assert_eq!(only.len(), 1);
+    let ((w, h), body) = &only[0];
+    assert!((w - 215.9 * PT).abs() < 1e-3 && (h - 279.4 * PT).abs() < 1e-3);
+    // The 100 mm square, closed, in black.
+    assert!(body.lines().any(|l| {
+        let v: Vec<f64> = l.split(' ').filter_map(|w| w.parse().ok()).collect();
+        l.starts_with("0.000 0.000 0.000 RG 0.35 w") && l.ends_with(" h S") && {
+            let xs: Vec<f64> = v[5..].iter().step_by(2).copied().collect();
+            let span = xs.iter().copied().fold(f64::NEG_INFINITY, f64::max)
+                - xs.iter().copied().fold(f64::INFINITY, f64::min);
+            (span - 100.).abs() < 1e-6
+        }
+    }));
+    assert!(body.contains("(Across: ______ mm)"));
 }
 
 #[test]
 fn labels_are_escaped_and_kept_in_the_pdf_alphabet() {
     let mut project = project();
     project.template.name = "Shirt (v2) \\ 東京 — test".into();
-    let (pdf, _) = print_pattern_pdf(&project.template, Paper::Sheet).unwrap();
-    let objects = objects(&pdf);
+    let (bytes, _) = pdf(&project.template, no_cover(Paper::Sheet));
+    let objects = objects(&bytes);
     // The title in the document information: parentheses and backslash escaped, the
     // characters Helvetica's encoding lacks replaced, the em dash in WinAnsi.
-    let info = &objects[3];
+    let info = &objects[4];
+    assert!(info.contains("/Producer (FashionCraft)"));
     let expected: Vec<u8> = b"(Shirt \\(v2\\) \\\\ ?? \x97 test at 1:1)".to_vec();
-    let raw = pdf
+    let raw = bytes
         .windows(expected.len())
         .any(|w| w == expected.as_slice());
     assert!(raw, "{info}");

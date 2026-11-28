@@ -2664,8 +2664,46 @@ fn spanish(text: &str) -> Option<&'static str> {
         "A3" => "A3",
         "Letter" => "Carta",
         "One sheet" => "Una sola hoja",
-        "Pieces at actual size, tiled over framed pages to trim and tape edge to edge. Print at 100% and check the 100 mm ruler." => {
-            "Piezas a tamaño real, repartidas en páginas con marco para recortar y pegar borde con borde. Imprime al 100 % y comprueba la regla de 100 mm."
+        "A0 (print shop)" => "A0 (copistería)",
+        "36 × 48 in (print shop)" => "36 × 48 in (copistería)",
+        "Plotter roll, 24 in" => "Rollo de plóter, 24 in",
+        "Plotter roll, 36 in" => "Rollo de plóter, 36 in",
+        "Plotter roll, 42 in" => "Rollo de plóter, 42 in",
+        "Projector" => "Proyector",
+        "Pieces at actual size on one page as large as the pattern, for a plotter or a print shop." => {
+            "Piezas a tamaño real en una página tan grande como el patrón, para un plóter o una copistería."
+        }
+        "Pieces at actual size in light lines on black, to project onto the cutting table. Zoom until the test square measures 50 mm." => {
+            "Piezas a tamaño real en líneas claras sobre negro, para proyectar sobre la mesa de corte. Ajusta el zoom hasta que el cuadro de prueba mida 50 mm."
+        }
+        "Pieces at actual size in strips down the roll, framed and matched by triangles." => {
+            "Piezas a tamaño real en tiras a lo largo del rollo, con marco y casadas por triángulos."
+        }
+        "Pieces at actual size, tiled over framed pages: trim along the frames and tape the pages so the triangles with the same names make diamonds." => {
+            "Piezas a tamaño real, repartidas en páginas con marco: recorta por los marcos y pega las páginas de modo que los triángulos con el mismo nombre formen rombos."
+        }
+        "Instructions page first, with the test square and the page map" => {
+            "Primero una página de instrucciones, con el cuadro de prueba y el mapa de páginas"
+        }
+        "Every page has a 50 mm test square. Print at 100 % (actual size), never “fit to page”." => {
+            "Cada página lleva un cuadro de prueba de 50 mm. Imprime al 100 % (tamaño real), nunca «ajustar a la página»."
+        }
+        "Check the printer" => "Comprobar la impresora",
+        "If the test square prints a little off at 100 %, print the check page on this paper, measure its 100 mm square and type what you measured. It is kept for this paper." => {
+            "Si el cuadro de prueba sale un poco desviado al 100 %, imprime la página de comprobación en este papel, mide su cuadro de 100 mm y escribe lo que mediste. Se guarda para este papel."
+        }
+        "Save the check page…" => "Guardar la página de comprobación…",
+        "Measured across" => "Medido a lo ancho",
+        "Measured down" => "Medido a lo alto",
+        "No correction: the pattern prints as drawn." => {
+            "Sin corrección: el patrón se imprime tal como está dibujado."
+        }
+        "Corrected for this printer, across and down:" => {
+            "Corregido para esta impresora, a lo ancho y a lo alto:"
+        }
+        "No correction" => "Sin corrección",
+        "Printer check page saved: print it at 100 % and measure its square ·" => {
+            "Página de comprobación guardada: imprímela al 100 % y mide su cuadro ·"
         }
         "Save PDF…" => "Guardar PDF…",
         "Save SVG (one sheet)…" => "Guardar SVG (una hoja)…",

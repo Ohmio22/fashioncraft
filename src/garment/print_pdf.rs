@@ -1,8 +1,21 @@
-//! The 1:1 print sheet as a PDF: the layout of the print SVG (sewing outlines, cutting
-//! contours, notches, internal lines, labels and the 100 mm calibration ruler) on one sheet,
-//! or tiled over pages of a paper size. Each tile is framed and named by its row and column,
-//! so the pages can be trimmed along the frames and taped edge to edge. Vector paths in
-//! millimetres; labels in Helvetica, which every PDF reader has.
+//! The 1:1 print of the pattern as a PDF: the layout of the print SVG (sewing outlines,
+//! cutting contours, notches, internal lines, labels and the 100 mm calibration ruler) on
+//! one sheet, tiled over cut sheets of a paper size, down a plotter roll, or on a dark page
+//! for a projector.
+//!
+//! What makes a home print come out right:
+//! - a cover page first: how to print, a test square with a ruler, what each line means, and
+//!   a map of how the pages fit together;
+//! - a 50 mm test square (with a 1 inch one inside) on every page, in the corner of the page
+//!   where it covers the least of the pattern;
+//! - on tiled pages, a grey frame to trim along and a triangle at the middle of every side
+//!   that meets another page, named after that page, so two butted pages make a diamond;
+//! - an optional correction for a printer that is a little off: the measured size of the
+//!   100 mm square of [`printer_check_pdf`] scales everything so it prints true;
+//! - `/PrintScaling /None` in the viewer preferences, so a PDF reader does not shrink the
+//!   pages to its printable area by default.
+//!
+//! Vector paths in millimetres; text in Helvetica, which every PDF reader has.
 use super::{
     GarmentTemplate,
     export::{GAP_MM, LABEL_MM, MARGIN_MM, PrintLayout, print_layout},
@@ -10,40 +23,242 @@ use super::{
 use glam::DVec2;
 use std::fmt::Write as _;
 
-/// The paper to tile the sheet over.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// What the pattern is printed on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Paper {
     #[default]
     A4,
     Letter,
     A3,
-    /// One page as large as the whole sheet, for a plotter.
+    /// A0 cut sheet, from a print shop.
+    A0,
+    /// 36 × 48 inch cut sheet (Arch E), from a print shop.
+    Arch36x48,
+    /// Plotter rolls of these widths: strips as long as the pattern.
+    Roll24,
+    Roll36,
+    Roll42,
+    /// One page as large as the whole pattern sheet, for a plotter.
     Sheet,
+    /// One page as large as the pattern, light lines on black, to project onto the cutting
+    /// table.
+    Projector,
 }
 
 impl Paper {
-    pub const ALL: [Self; 4] = [Self::A4, Self::Letter, Self::A3, Self::Sheet];
+    pub const ALL: [Self; 10] = [
+        Self::A4,
+        Self::Letter,
+        Self::A3,
+        Self::A0,
+        Self::Arch36x48,
+        Self::Roll24,
+        Self::Roll36,
+        Self::Roll42,
+        Self::Sheet,
+        Self::Projector,
+    ];
     pub fn label(self) -> &'static str {
         match self {
             Self::A4 => "A4",
             Self::Letter => "Letter",
             Self::A3 => "A3",
+            Self::A0 => "A0 (print shop)",
+            Self::Arch36x48 => "36 × 48 in (print shop)",
+            Self::Roll24 => "Plotter roll, 24 in",
+            Self::Roll36 => "Plotter roll, 36 in",
+            Self::Roll42 => "Plotter roll, 42 in",
             Self::Sheet => "One sheet",
+            Self::Projector => "Projector",
         }
     }
-    /// Portrait width and height, mm; none for one sheet of the whole layout.
+    /// A stable name, to remember a printer correction per paper.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::A4 => "a4",
+            Self::Letter => "letter",
+            Self::A3 => "a3",
+            Self::A0 => "a0",
+            Self::Arch36x48 => "36x48",
+            Self::Roll24 => "roll24",
+            Self::Roll36 => "roll36",
+            Self::Roll42 => "roll42",
+            Self::Sheet => "sheet",
+            Self::Projector => "projector",
+        }
+    }
+    /// Portrait width and height of a cut sheet, mm; none for rolls, one sheet and the
+    /// projector.
     pub fn size_mm(self) -> Option<DVec2> {
         match self {
             Self::A4 => Some(DVec2::new(210., 297.)),
             Self::Letter => Some(DVec2::new(215.9, 279.4)),
             Self::A3 => Some(DVec2::new(297., 420.)),
-            Self::Sheet => None,
+            Self::A0 => Some(DVec2::new(841., 1189.)),
+            Self::Arch36x48 => Some(DVec2::new(914.4, 1219.2)),
+            _ => None,
+        }
+    }
+    /// Width of a plotter roll, mm.
+    pub fn roll_width_mm(self) -> Option<f64> {
+        match self {
+            Self::Roll24 => Some(609.6),
+            Self::Roll36 => Some(914.4),
+            Self::Roll42 => Some(1066.8),
+            _ => None,
+        }
+    }
+    /// Pages framed to trim along, named, and matched to their neighbours.
+    pub fn framed(self) -> bool {
+        self.size_mm().is_some() || self.roll_width_mm().is_some()
+    }
+    /// Printed at a print shop or on a plotter rather than at home.
+    fn large(self) -> bool {
+        matches!(self, Self::A0 | Self::Arch36x48 | Self::Sheet) || self.roll_width_mm().is_some()
+    }
+}
+
+/// The language of the words on the print.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PrintLanguage {
+    #[default]
+    English,
+    Spanish,
+}
+
+/// How to print the pattern.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PrintOptions {
+    pub paper: Paper,
+    /// A first page with how to print, the test square, the line legend and the page map
+    /// (not for the projector).
+    pub cover: bool,
+    /// What the 100 mm square of the printer check page measured on paper, mm, across and
+    /// down. The print is scaled by 100 / measured so it comes out at its true size.
+    pub measured_check_mm: [f64; 2],
+    pub language: PrintLanguage,
+}
+
+impl Default for PrintOptions {
+    fn default() -> Self {
+        Self {
+            paper: Paper::A4,
+            cover: true,
+            measured_check_mm: [CHECK_SQUARE_MM; 2],
+            language: PrintLanguage::English,
         }
     }
 }
 
-/// Blank border of a tiled page, mm: most printers cannot print to the edge.
+impl PrintOptions {
+    /// The defaults on `paper`.
+    pub fn on(paper: Paper) -> Self {
+        Self {
+            paper,
+            ..Default::default()
+        }
+    }
+    /// The scale that corrects the printer, across and down.
+    pub fn correction(&self) -> Result<DVec2, String> {
+        let [x, y] = self.measured_check_mm;
+        let fine = |v: f64| v.is_finite() && (CHECK_MIN_MM..=CHECK_MAX_MM).contains(&v);
+        if !fine(x) || !fine(y) {
+            return Err(format!(
+                "The printer check square must measure between {CHECK_MIN_MM:.0} and \
+                 {CHECK_MAX_MM:.0} mm; a print further off is not at 100 %"
+            ));
+        }
+        Ok(DVec2::new(CHECK_SQUARE_MM / x, CHECK_SQUARE_MM / y))
+    }
+}
+
+/// Blank border of a framed page, mm: most printers cannot print to the edge.
 pub const PAGE_MARGIN_MM: f64 = 10.;
+/// Side of the test square on every page, mm.
+pub const TEST_SQUARE_MM: f64 = 50.;
+/// Side of the square on the printer check page, mm.
+pub const CHECK_SQUARE_MM: f64 = 100.;
+/// The printer corrections taken: a print further off is not at 100 %.
+pub const CHECK_MIN_MM: f64 = 90.;
+pub const CHECK_MAX_MM: f64 = 110.;
+const INCH_MM: f64 = 25.4;
+const PT: f64 = 72. / 25.4;
+/// Inset of the test square from a page's frame or edge, mm.
+const SQUARE_INSET_MM: f64 = 4.;
+/// The cover page and the printer check page, when the paper has no cut size.
+const DESK_PAPER_MM: DVec2 = DVec2::new(210., 297.);
+
+/// `en` in `language`.
+fn tr(language: PrintLanguage, en: &'static str) -> &'static str {
+    if language == PrintLanguage::English {
+        return en;
+    }
+    match en {
+        "Pattern at actual size (1:1)" => "Patrón a tamaño real (1:1)",
+        "Print at 100 % (actual size). Never choose “Fit to page” or “Shrink”: they make the pattern smaller." => {
+            "Imprime al 100 % (tamaño real). Nunca elijas «Ajustar a la página» ni «Reducir»: achican el patrón."
+        }
+        "Print this page first, on its own, at 100 % (“Actual size”). Turn borderless printing off: it enlarges the page." => {
+            "Imprime primero esta página sola, al 100 % («Tamaño real»). Desactiva la impresión sin bordes: agranda la página."
+        }
+        "Ask the print shop or the plotter for 100 % (actual size), with no fitting. Check the test square on the print before cutting." => {
+            "Pide a la copistería o al plóter el 100 % (tamaño real), sin ajustar. Comprueba el cuadro de prueba en la copia antes de cortar."
+        }
+        "Measure the test square below with a ruler: it must be 50 mm (the small one, 1 inch). If it is not, check the scale and print again. If it is still a little off at 100 %, your printer is: in FashionCraft, open File › Snapshot › 2D patterns at 1:1 › Check the printer, measure its page, then save the pattern again." => {
+            "Mide con una regla el cuadro de prueba de abajo: debe medir 50 mm (el pequeño, 1 pulgada). Si no, revisa la escala e imprime otra vez. Si al 100 % sigue un poco desviado, lo está tu impresora: en FashionCraft abre Archivo › Captura › Patrones 2D a escala 1:1 › Comprobar la impresora, mide su página y vuelve a guardar el patrón."
+        }
+        "Print the pattern pages at 100 %. Every page has its own test square: check a few." => {
+            "Imprime las páginas del patrón al 100 %. Cada página tiene su cuadro de prueba: comprueba algunos."
+        }
+        "Trim each page along its grey frame where it meets another page. Lay the pages out as in the map below and butt the frames together so the triangles with the same names make diamonds. Tape them." => {
+            "Recorta cada página por su marco gris donde toca a otra. Colócalas como en el mapa de abajo y junta los marcos de modo que los triángulos con el mismo nombre formen rombos. Pégalas con cinta."
+        }
+        "Cut along the dashed red line: it includes the seam allowance. The solid black line is where you sew." => {
+            "Corta por la línea roja discontinua: incluye el margen de costura. La línea negra continua es por donde se cose."
+        }
+        "100 mm calibration ruler — print at actual size (100%)" => {
+            "Regla de 100 mm — imprime a tamaño real (100 %)"
+        }
+        "Test square" => "Cuadro de prueba",
+        "Lines" => "Líneas",
+        "Sewing line" => "Línea de costura",
+        "Cutting line (with seam allowance)" => "Línea de corte (con margen)",
+        "Notch" => "Piquete",
+        "Internal line" => "Línea interna",
+        "How the pages fit together" => "Cómo se juntan las páginas",
+        "page" => "página",
+        "of" => "de",
+        "pattern page" => "página de patrón",
+        "pattern pages" => "páginas de patrón",
+        "row" => "fila",
+        "rows" => "filas",
+        "column" => "columna",
+        "columns" => "columnas",
+        "in" => "en",
+        "print at 100 %: the test square measures 50 mm" => {
+            "imprime al 100 %: el cuadro de prueba mide 50 mm"
+        }
+        "Corrected for your printer: across" => "Corregido para tu impresora: a lo ancho",
+        "down" => "a lo alto",
+        "Projector: zoom until the test square measures 50 mm on the table" => {
+            "Proyector: ajusta el zoom hasta que el cuadro de prueba mida 50 mm sobre la mesa"
+        }
+        "Printer check" => "Comprobar la impresora",
+        "Print this page at 100 % (“Actual size”) on the paper you will print the pattern on, with borderless printing off." => {
+            "Imprime esta página al 100 % («Tamaño real») en el papel donde imprimirás el patrón, sin impresión sin bordes."
+        }
+        "Measure the square across and down, in millimetres, as exactly as you can." => {
+            "Mide el cuadro a lo ancho y a lo alto, en milímetros, con la mayor precisión posible."
+        }
+        "Type both numbers in FashionCraft (File › Snapshot › 2D patterns at 1:1 › Check the printer). The pattern is then scaled so it prints at its true size on this printer and paper." => {
+            "Escribe las dos medidas en FashionCraft (Archivo › Captura › Patrones 2D a escala 1:1 › Comprobar la impresora). El patrón se escala para que salga a su tamaño real en esta impresora y este papel."
+        }
+        "Across" => "A lo ancho",
+        "Down" => "A lo alto",
+        "Made with FashionCraft" => "Hecho con FashionCraft",
+        _ => en,
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Style {
@@ -68,7 +283,11 @@ enum Mark {
 }
 
 /// Everything on the sheet, in sheet millimetres (y downward), as the print SVG draws it.
-fn marks(template: &GarmentTemplate, layout: &PrintLayout) -> Result<Vec<Mark>, String> {
+fn marks(
+    template: &GarmentTemplate,
+    layout: &PrintLayout,
+    language: PrintLanguage,
+) -> Result<Vec<Mark>, String> {
     let mut out = vec![];
     let mut y = MARGIN_MM;
     for (panel, (min, size)) in template.panels.iter().zip(&layout.pieces) {
@@ -165,9 +384,85 @@ fn marks(template: &GarmentTemplate, layout: &PrintLayout) -> Result<Vec<Mark>, 
     out.push(Mark::Text {
         at: DVec2::new(MARGIN_MM, ruler + 17.),
         size: 4.,
-        text: "100 mm calibration ruler — print at actual size (100%)".into(),
+        text: tr(
+            language,
+            "100 mm calibration ruler — print at actual size (100%)",
+        )
+        .into(),
     });
     Ok(out)
+}
+
+/// `marks` stretched by `scale` (positions only; text keeps its size).
+fn scaled(marks: Vec<Mark>, scale: DVec2) -> Vec<Mark> {
+    if scale == DVec2::ONE {
+        return marks;
+    }
+    marks
+        .into_iter()
+        .map(|m| match m {
+            Mark::Line {
+                points,
+                closed,
+                style,
+            } => Mark::Line {
+                points: points.into_iter().map(|p| p * scale).collect(),
+                closed,
+                style,
+            },
+            Mark::Text { at, size, text } => Mark::Text {
+                at: at * scale,
+                size,
+                text,
+            },
+        })
+        .collect()
+}
+
+/// A mark's bounding box, sheet millimetres.
+fn extent(m: &Mark) -> (DVec2, DVec2) {
+    match m {
+        Mark::Line { points, .. } => points.iter().fold(
+            (DVec2::splat(f64::INFINITY), DVec2::splat(f64::NEG_INFINITY)),
+            |(lo, hi), p| (lo.min(*p), hi.max(*p)),
+        ),
+        Mark::Text { at, size, text } => (
+            *at - DVec2::new(0., *size),
+            *at + DVec2::new(text.chars().count() as f64 * size * 0.6, 0.),
+        ),
+    }
+}
+
+/// How much of the pattern lies in the box `lo`–`hi` (sheet millimetres): the segments and
+/// labels that cross it.
+fn crowding(marks: &[Mark], lo: DVec2, hi: DVec2) -> usize {
+    let overlaps = |a: DVec2, b: DVec2| a.x <= hi.x && b.x >= lo.x && a.y <= hi.y && b.y >= lo.y;
+    let mut n = 0;
+    for m in marks {
+        match m {
+            Mark::Line { points, closed, .. } => {
+                let count = points.len();
+                let segments = if *closed {
+                    count
+                } else {
+                    count.saturating_sub(1)
+                };
+                for i in 0..segments {
+                    let (p, q) = (points[i], points[(i + 1) % count]);
+                    if overlaps(p.min(q), p.max(q)) {
+                        n += 1;
+                    }
+                }
+            }
+            Mark::Text { .. } => {
+                let (a, b) = extent(m);
+                if overlaps(a, b) {
+                    n += 1;
+                }
+            }
+        }
+    }
+    n
 }
 
 /// A PDF string literal of `text` in WinAnsi encoding (characters it lacks become '?').
@@ -178,6 +473,12 @@ fn pdf_string(text: &str) -> Vec<u8> {
             '—' => 0x97,
             '–' => 0x96,
             '•' => 0x95,
+            '…' => 0x85,
+            '‘' => 0x91,
+            '’' => 0x92,
+            '“' => 0x93,
+            '”' => 0x94,
+            '›' => 0x9b,
             c if (c as u32) < 0x80 || (0xa0..=0xff).contains(&(c as u32)) => c as u32 as u8,
             _ => b'?',
         };
@@ -204,42 +505,276 @@ fn row_name(mut row: usize) -> String {
     String::from_utf8(name).unwrap()
 }
 
+/// A page's name: its row letter and column number, A1 at the top left.
+fn tile_name(row: usize, column: usize) -> String {
+    format!("{}{}", row_name(row), column + 1)
+}
+
+/// Colour, width (mm) and dash of a line.
+#[derive(Clone, Copy)]
+struct Ink {
+    rgb: [f64; 3],
+    width: f64,
+    dash: &'static str,
+}
+
+impl Ink {
+    const fn solid(rgb: [f64; 3], width: f64) -> Self {
+        Self {
+            rgb,
+            width,
+            dash: "[] 0",
+        }
+    }
+}
+
+/// How each line of the pattern is drawn: dark on paper, light on the projector's black.
+fn ink(style: Style, projector: bool) -> Ink {
+    match (style, projector) {
+        (Style::Sewing | Style::Ruler, false) => Ink::solid([0., 0., 0.], 0.3),
+        (Style::Cutting, false) => Ink {
+            rgb: [0.776, 0.157, 0.157],
+            width: 0.35,
+            dash: "[3 2] 0",
+        },
+        (Style::Notch, false) => Ink::solid([0.776, 0.157, 0.157], 0.3),
+        (Style::Internal, false) => Ink {
+            rgb: [0.333, 0.333, 0.333],
+            width: 0.3,
+            dash: "[2 2] 0",
+        },
+        (Style::Sewing | Style::Ruler, true) => Ink::solid([1., 1., 1.], 0.5),
+        (Style::Cutting, true) => Ink {
+            rgb: [1., 0.8, 0.3],
+            width: 0.6,
+            dash: "[4 2] 0",
+        },
+        (Style::Notch, true) => Ink::solid([1., 0.8, 0.3], 0.5),
+        (Style::Internal, true) => Ink {
+            rgb: [0.75, 0.75, 0.75],
+            width: 0.5,
+            dash: "[2 2] 0",
+        },
+    }
+}
+
+const SQUARE_INK: Ink = Ink::solid([0.0, 0.4, 0.8], 0.35);
+const PROJECTED_SQUARE_INK: Ink = Ink::solid([0.45, 0.75, 1.0], 0.6);
+const FRAME_GREY: f64 = 0.55;
+
+/// A page's content stream, drawn in page millimetres with y downward.
+struct Canvas {
+    out: Vec<u8>,
+}
+
+impl Canvas {
+    /// A page `size_mm` tall: millimetres, y downward, from the top left.
+    fn new(size_mm: DVec2) -> Self {
+        let mut c = Self { out: vec![] };
+        c.op(&format!(
+            "q {PT:.6} 0 0 {:.6} 0 {:.4} cm",
+            -PT,
+            size_mm.y * PT
+        ));
+        c
+    }
+    fn finish(mut self) -> Vec<u8> {
+        self.op("Q");
+        self.out
+    }
+    fn op(&mut self, s: &str) {
+        self.out.extend_from_slice(s.as_bytes());
+        self.out.push(b'\n');
+    }
+    fn points(s: &mut String, points: &[DVec2]) {
+        for (i, p) in points.iter().enumerate() {
+            write!(
+                s,
+                " {:.3} {:.3} {}",
+                p.x,
+                p.y,
+                if i == 0 { "m" } else { "l" }
+            )
+            .unwrap();
+        }
+    }
+    fn path(&mut self, points: &[DVec2], closed: bool, ink: Ink) {
+        if points.len() < 2 {
+            return;
+        }
+        let [r, g, b] = ink.rgb;
+        let mut s = format!("{r:.3} {g:.3} {b:.3} RG {} w {} d", ink.width, ink.dash);
+        Self::points(&mut s, points);
+        s.push_str(if closed { " h S" } else { " S" });
+        self.op(&s);
+    }
+    fn fill(&mut self, points: &[DVec2], rgb: [f64; 3]) {
+        let [r, g, b] = rgb;
+        let mut s = format!("{r:.3} {g:.3} {b:.3} rg");
+        Self::points(&mut s, points);
+        s.push_str(" h f");
+        self.op(&s);
+    }
+    /// `text` with its baseline's start at `at`, `size` millimetres tall.
+    fn text(&mut self, at: DVec2, size: f64, bold: bool, rgb: [f64; 3], text: &str) {
+        let [r, g, b] = rgb;
+        self.out.extend_from_slice(
+            format!(
+                "BT {r:.3} {g:.3} {b:.3} rg /{} {size} Tf 1 0 0 -1 {:.3} {:.3} Tm ",
+                if bold { "F2" } else { "F1" },
+                at.x,
+                at.y
+            )
+            .as_bytes(),
+        );
+        self.out.extend(pdf_string(text));
+        self.out.extend_from_slice(b" Tj ET\n");
+    }
+    /// `text` in `size` millimetre letters, wrapped to `width` millimetres from `at`; the y
+    /// of the line after it.
+    fn paragraph(&mut self, at: DVec2, width: f64, size: f64, bold: bool, text: &str) -> f64 {
+        // Helvetica's letters average about half their size in width.
+        let per_line = ((width / (size * 0.5)) as usize).max(10);
+        let rgb = if bold { [0.7, 0.1, 0.1] } else { [0., 0., 0.] };
+        let mut y = at.y;
+        let mut line = String::new();
+        for word in text.split(' ') {
+            if !line.is_empty() && line.chars().count() + 1 + word.chars().count() > per_line {
+                self.text(DVec2::new(at.x, y), size, bold, rgb, &line);
+                y += size * 1.35;
+                line.clear();
+            }
+            if !line.is_empty() {
+                line.push(' ');
+            }
+            line.push_str(word);
+        }
+        if !line.is_empty() {
+            self.text(DVec2::new(at.x, y), size, bold, rgb, &line);
+            y += size * 1.35;
+        }
+        y
+    }
+    /// The 50 mm test square with a 1 inch one in its corner, from its top left `at`, at
+    /// the print's `scale`.
+    fn test_square(&mut self, at: DVec2, scale: DVec2, ink: Ink) {
+        let square = |side: f64| {
+            let s = DVec2::splat(side) * scale;
+            [
+                at,
+                at + DVec2::new(s.x, 0.),
+                at + s,
+                at + DVec2::new(0., s.y),
+            ]
+        };
+        self.path(&square(TEST_SQUARE_MM), true, ink);
+        self.path(&square(INCH_MM), true, ink);
+        for (offset, text) in [
+            (DVec2::new(INCH_MM + 2., 5.), "50 mm"),
+            (DVec2::new(INCH_MM + 2., 9.5), "5 cm"),
+            (DVec2::new(2., 5.), "1 in"),
+        ] {
+            self.text(at + offset * scale, 3., false, ink.rgb, text);
+        }
+    }
+    /// A ruler `length` millimetres long from `at`, stretched by `scale`, ticked each
+    /// millimetre, longer each 5 and 10, numbered in centimetres.
+    fn ruler(&mut self, at: DVec2, length: f64, scale: f64, ink: Ink) {
+        self.path(&[at, at + DVec2::new(length * scale, 0.)], false, ink);
+        let thin = Ink { width: 0.15, ..ink };
+        for mm in 0..=(length as usize) {
+            let x = at.x + mm as f64 * scale;
+            let tick = if mm % 10 == 0 {
+                4.
+            } else if mm % 5 == 0 {
+                2.5
+            } else {
+                1.5
+            };
+            self.path(
+                &[DVec2::new(x, at.y), DVec2::new(x, at.y + tick)],
+                false,
+                thin,
+            );
+            if mm % 10 == 0 {
+                self.text(
+                    DVec2::new(x - 0.8, at.y + 7.),
+                    2.5,
+                    false,
+                    ink.rgb,
+                    &(mm / 10).to_string(),
+                );
+            }
+        }
+        self.text(
+            DVec2::new(at.x + length * scale + 2., at.y + 4.),
+            2.5,
+            false,
+            ink.rgb,
+            "cm",
+        );
+    }
+}
+
 /// What a PDF holds.
 #[derive(Debug, PartialEq)]
 pub struct PdfSummary {
+    /// Every page, the cover included.
     pub pages: usize,
+    /// Pages of the pattern.
+    pub pattern_pages: usize,
     pub rows: usize,
     pub columns: usize,
+    pub cover: bool,
 }
 
-/// The template's pieces at 1:1 as a PDF on `paper`: its bytes and its pages.
+/// The page size, its framed margin and the part of the sheet each page shows.
+struct Geometry {
+    page: DVec2,
+    margin: f64,
+    tile: DVec2,
+}
+
+fn geometry(paper: Paper, sheet: DVec2) -> Geometry {
+    if let Some(size) = paper.size_mm() {
+        Geometry {
+            page: size,
+            margin: PAGE_MARGIN_MM,
+            tile: size - DVec2::splat(2. * PAGE_MARGIN_MM),
+        }
+    } else if let Some(width) = paper.roll_width_mm() {
+        // Strips across the roll, each as long as the pattern.
+        Geometry {
+            page: DVec2::new(width, sheet.y + 2. * PAGE_MARGIN_MM),
+            margin: PAGE_MARGIN_MM,
+            tile: DVec2::new(width - 2. * PAGE_MARGIN_MM, sheet.y),
+        }
+    } else {
+        Geometry {
+            page: sheet,
+            margin: 0.,
+            tile: sheet,
+        }
+    }
+}
+
+/// The template's pieces at 1:1 as a PDF: its bytes and what it holds.
 pub fn print_pattern_pdf(
     template: &GarmentTemplate,
-    paper: Paper,
+    options: &PrintOptions,
 ) -> Result<(Vec<u8>, PdfSummary), String> {
     template.compile()?;
+    let scale = options.correction()?;
+    let paper = options.paper;
+    let language = options.language;
+    let projector = paper == Paper::Projector;
     let layout = print_layout(template)?;
-    let marks = marks(template, &layout)?;
-    const PT: f64 = 72. / 25.4;
-    let sheet = DVec2::new(layout.width_mm, layout.height_mm);
-    let (page, margin) = match paper.size_mm() {
-        Some(size) => (size, PAGE_MARGIN_MM),
-        None => (sheet, 0.),
-    };
-    let tile = page - DVec2::splat(2. * margin);
+    let marks = scaled(marks(template, &layout, language)?, scale);
+    let sheet = DVec2::new(layout.width_mm, layout.height_mm) * scale;
+    let Geometry { page, margin, tile } = geometry(paper, sheet);
     let columns = (sheet.x / tile.x - 1e-9).ceil().max(1.) as usize;
     let rows = (sheet.y / tile.y - 1e-9).ceil().max(1.) as usize;
-    // Each mark's extent, to leave out tiles with nothing on them.
-    let extent = |m: &Mark| match m {
-        Mark::Line { points, .. } => points.iter().fold(
-            (DVec2::splat(f64::INFINITY), DVec2::splat(f64::NEG_INFINITY)),
-            |(lo, hi), p| (lo.min(*p), hi.max(*p)),
-        ),
-        Mark::Text { at, size, text } => (
-            *at - DVec2::new(0., *size),
-            *at + DVec2::new(text.chars().count() as f64 * size * 0.6, 0.),
-        ),
-    };
+    // Leave out tiles with nothing on them.
     let extents: Vec<(DVec2, DVec2)> = marks.iter().map(extent).collect();
     let mut tiles = vec![];
     for r in 0..rows {
@@ -254,136 +789,517 @@ pub fn print_pattern_pdf(
             }
         }
     }
-    let height_pt = page.y * PT;
-    let mut contents = vec![];
+    let present = |r: usize, c: usize| tiles.iter().any(|t| t.0 == r && t.1 == c);
+    let cover = options.cover && !projector;
+    let total = tiles.len() + usize::from(cover);
+    let mut pages: Vec<(DVec2, Vec<u8>)> = vec![];
+    if cover {
+        let size = paper.size_mm().unwrap_or(DESK_PAPER_MM);
+        let content = cover_page(
+            template,
+            options,
+            scale,
+            size,
+            (rows, columns),
+            &present,
+            tiles.len(),
+        );
+        pages.push((size, content));
+    }
+    let framed = paper.framed();
+    // The test square with room for its labels, and where it may go on a tile.
+    let reach = DVec2::splat(TEST_SQUARE_MM) * scale + DVec2::splat(2.);
+    let near = DVec2::splat(SQUARE_INSET_MM);
+    let far = near + (tile - reach - 2. * near).max(DVec2::ZERO);
+    let corners = [
+        DVec2::new(near.x, far.y),
+        far,
+        near,
+        DVec2::new(far.x, near.y),
+    ];
     for (k, (r, c, lo)) in tiles.iter().enumerate() {
-        let mut s = String::new();
-        let mut bytes: Vec<u8> = vec![];
-        if paper.size_mm().is_some() {
-            // The tile's frame, to trim along, and its name.
-            writeln!(
-                s,
-                "0.55 G 0.25 w [] 0 d {:.3} {:.3} {:.3} {:.3} re S",
-                margin * PT,
-                height_pt - (margin + tile.y) * PT,
-                tile.x * PT,
-                tile.y * PT
-            )
-            .unwrap();
-            let label = format!(
-                "{} · tile {}{} (row {} of {rows}, column {} of {columns}) · page {} of {} · print at actual size (100%)",
-                template.name,
-                row_name(*r),
-                c + 1,
-                row_name(*r),
-                c + 1,
-                k + 1,
-                tiles.len(),
+        let mut canvas = Canvas::new(page);
+        if projector {
+            canvas.fill(
+                &[
+                    DVec2::ZERO,
+                    DVec2::new(page.x, 0.),
+                    page,
+                    DVec2::new(0., page.y),
+                ],
+                [0., 0., 0.],
             );
-            bytes.extend_from_slice(s.as_bytes());
-            s.clear();
-            bytes.extend_from_slice(
-                format!(
-                    "BT 0 g /F1 8 Tf {:.3} {:.3} Td ",
-                    margin * PT,
-                    height_pt - margin * PT * 0.6
-                )
-                .as_bytes(),
+            canvas.text(
+                DVec2::new(SQUARE_INSET_MM, 6.),
+                4.,
+                false,
+                [1., 1., 1.],
+                tr(
+                    language,
+                    "Projector: zoom until the test square measures 50 mm on the table",
+                ),
             );
-            bytes.extend(pdf_string(&label));
-            bytes.extend_from_slice(b" Tj ET\n");
         }
-        // Sheet millimetres to page points, y upward, showing this tile.
-        writeln!(
-            s,
-            "q {:.3} {:.3} {:.3} {:.3} re W n {PT:.6} 0 0 {:.6} {:.4} {:.4} cm",
-            margin * PT,
-            height_pt - (margin + tile.y) * PT,
-            tile.x * PT,
-            tile.y * PT,
-            -PT,
-            (margin - lo.x) * PT,
-            height_pt - (margin - lo.y) * PT
-        )
-        .unwrap();
-        bytes.extend_from_slice(s.as_bytes());
+        if framed {
+            // The frame to trim along, and the page's name.
+            canvas.op(&format!(
+                "{FRAME_GREY} {FRAME_GREY} {FRAME_GREY} RG 0.25 w [] 0 d {margin:.3} {margin:.3} {:.3} {:.3} re S",
+                tile.x, tile.y
+            ));
+            let label = format!(
+                "{} · {} · {} {} {} {} · {}",
+                template.name,
+                tile_name(*r, *c),
+                tr(language, "page"),
+                k + 1 + usize::from(cover),
+                tr(language, "of"),
+                total,
+                tr(language, "print at 100 %: the test square measures 50 mm"),
+            );
+            canvas.text(
+                DVec2::new(margin, margin * 0.6),
+                2.8,
+                false,
+                [0., 0., 0.],
+                &label,
+            );
+        }
+        // The pattern: sheet millimetres to page millimetres, clipped to this tile.
+        canvas.op(&format!(
+            "q {margin:.3} {margin:.3} {:.3} {:.3} re W n 1 0 0 1 {:.4} {:.4} cm",
+            tile.x,
+            tile.y,
+            margin - lo.x,
+            margin - lo.y
+        ));
+        let text_rgb = if projector {
+            [1., 1., 1.]
+        } else {
+            [0., 0., 0.]
+        };
         for mark in &marks {
-            let mut s = String::new();
             match mark {
                 Mark::Line {
                     points,
                     closed,
                     style,
-                } => {
-                    if points.len() < 2 {
-                        continue;
-                    }
-                    let (colour, width, dash) = match style {
-                        Style::Sewing => ("0 0 0", 0.3, "[] 0"),
-                        Style::Cutting => ("0.776 0.157 0.157", 0.35, "[3 2] 0"),
-                        Style::Notch => ("0.776 0.157 0.157", 0.3, "[] 0"),
-                        Style::Internal => ("0.333 0.333 0.333", 0.3, "[2 2] 0"),
-                        Style::Ruler => ("0 0 0", 0.3, "[] 0"),
-                    };
-                    write!(s, "{colour} RG {width} w {dash} d").unwrap();
-                    for (i, p) in points.iter().enumerate() {
-                        write!(
-                            s,
-                            " {:.3} {:.3} {}",
-                            p.x,
-                            p.y,
-                            if i == 0 { "m" } else { "l" }
-                        )
-                        .unwrap();
-                    }
-                    s.push_str(if *closed { " h S\n" } else { " S\n" });
-                    bytes.extend_from_slice(s.as_bytes());
-                }
-                Mark::Text { at, size, text } => {
-                    // Upright in the flipped space.
-                    bytes.extend_from_slice(
-                        format!("BT 0 g /F1 {size} Tf 1 0 0 -1 {:.3} {:.3} Tm ", at.x, at.y)
-                            .as_bytes(),
+                } => canvas.path(points, *closed, ink(*style, projector)),
+                Mark::Text { at, size, text } => canvas.text(*at, *size, false, text_rgb, text),
+            }
+        }
+        canvas.op("Q");
+        if framed {
+            matching_marks(&mut canvas, (*r, *c), margin, tile, &present);
+        }
+        // The test square, in the corner of the tile where it covers the least pattern.
+        let at = corners
+            .iter()
+            .copied()
+            .min_by_key(|at| crowding(&marks, *lo + *at, *lo + *at + reach))
+            .unwrap_or(near);
+        let square_ink = if projector {
+            PROJECTED_SQUARE_INK
+        } else {
+            SQUARE_INK
+        };
+        canvas.test_square(DVec2::splat(margin) + at, scale, square_ink);
+        pages.push((page, canvas.finish()));
+    }
+    let title = format!("{} at 1:1", template.name);
+    Ok((
+        write_pdf(&pages, &title),
+        PdfSummary {
+            pages: pages.len(),
+            pattern_pages: tiles.len(),
+            rows,
+            columns,
+            cover,
+        },
+    ))
+}
+
+/// On each side of tile `(row, column)` that meets another printed page, a triangle from
+/// the middle of the frame inwards, named after that page: butted, two make a diamond.
+fn matching_marks(
+    canvas: &mut Canvas,
+    (r, c): (usize, usize),
+    margin: f64,
+    tile: DVec2,
+    present: &dyn Fn(usize, usize) -> bool,
+) {
+    const HALF: f64 = 4.;
+    const DEPTH: f64 = 5.;
+    let grey = [0.35, 0.35, 0.35];
+    let (left, top) = (margin, margin);
+    let (right, bottom) = (margin + tile.x, margin + tile.y);
+    let (mx, my) = (margin + tile.x / 2., margin + tile.y / 2.);
+    let sides = [
+        (
+            Some((r, c + 1)),
+            [
+                DVec2::new(right, my - HALF),
+                DVec2::new(right, my + HALF),
+                DVec2::new(right - DEPTH, my),
+            ],
+            DVec2::new(right - DEPTH - 8., my + 1.2),
+        ),
+        (
+            c.checked_sub(1).map(|cc| (r, cc)),
+            [
+                DVec2::new(left, my - HALF),
+                DVec2::new(left, my + HALF),
+                DVec2::new(left + DEPTH, my),
+            ],
+            DVec2::new(left + DEPTH + 1., my + 1.2),
+        ),
+        (
+            Some((r + 1, c)),
+            [
+                DVec2::new(mx - HALF, bottom),
+                DVec2::new(mx + HALF, bottom),
+                DVec2::new(mx, bottom - DEPTH),
+            ],
+            DVec2::new(mx + HALF + 1., bottom - 1.),
+        ),
+        (
+            r.checked_sub(1).map(|rr| (rr, c)),
+            [
+                DVec2::new(mx - HALF, top),
+                DVec2::new(mx + HALF, top),
+                DVec2::new(mx, top + DEPTH),
+            ],
+            DVec2::new(mx + HALF + 1., top + 4.),
+        ),
+    ];
+    for (neighbour, triangle, label) in sides {
+        if let Some((nr, nc)) = neighbour
+            && present(nr, nc)
+        {
+            canvas.fill(&triangle, grey);
+            canvas.text(label, 3.2, true, grey, &tile_name(nr, nc));
+        }
+    }
+}
+
+/// The first page: how to print, the test square and ruler, the lines, the page map.
+fn cover_page(
+    template: &GarmentTemplate,
+    options: &PrintOptions,
+    scale: DVec2,
+    size: DVec2,
+    (rows, columns): (usize, usize),
+    present: &dyn Fn(usize, usize) -> bool,
+    pattern_pages: usize,
+) -> Vec<u8> {
+    let language = options.language;
+    let paper = options.paper;
+    let t = |en: &'static str| tr(language, en);
+    let black = [0., 0., 0.];
+    let grey = [0.4, 0.4, 0.4];
+    let left = 18.;
+    let width = size.x - 2. * left;
+    let mut c = Canvas::new(size);
+    c.text(DVec2::new(left, 24.), 7., true, black, &template.name);
+    let pages = if pattern_pages == 1 {
+        format!("1 {}", t("pattern page"))
+    } else {
+        format!("{pattern_pages} {}", t("pattern pages"))
+    };
+    let mut subtitle = format!(
+        "{} · {} · {pages}",
+        t("Pattern at actual size (1:1)"),
+        paper_name(language, paper)
+    );
+    if paper.framed() && rows * columns > 1 {
+        write!(
+            subtitle,
+            " {} {rows} {} × {columns} {}",
+            t("in"),
+            if rows == 1 { t("row") } else { t("rows") },
+            if columns == 1 {
+                t("column")
+            } else {
+                t("columns")
+            }
+        )
+        .unwrap();
+    }
+    c.text(DVec2::new(left, 32.), 3.6, false, grey, &subtitle);
+    let mut y = c.paragraph(
+        DVec2::new(left, 44.),
+        width,
+        4.2,
+        true,
+        t("Print at 100 % (actual size). Never choose “Fit to page” or “Shrink”: they make the pattern smaller."),
+    );
+    y += 3.;
+    let mut steps: Vec<&'static str> = vec![if paper.large() {
+        "Ask the print shop or the plotter for 100 % (actual size), with no fitting. Check the test square on the print before cutting."
+    } else {
+        "Print this page first, on its own, at 100 % (“Actual size”). Turn borderless printing off: it enlarges the page."
+    }];
+    steps.push("Measure the test square below with a ruler: it must be 50 mm (the small one, 1 inch). If it is not, check the scale and print again. If it is still a little off at 100 %, your printer is: in FashionCraft, open File › Snapshot › 2D patterns at 1:1 › Check the printer, measure its page, then save the pattern again.");
+    if paper.framed() && pattern_pages > 1 {
+        steps.push(
+            "Print the pattern pages at 100 %. Every page has its own test square: check a few.",
+        );
+        steps.push("Trim each page along its grey frame where it meets another page. Lay the pages out as in the map below and butt the frames together so the triangles with the same names make diamonds. Tape them.");
+    }
+    steps.push("Cut along the dashed red line: it includes the seam allowance. The solid black line is where you sew.");
+    for (i, &step) in steps.iter().enumerate() {
+        c.text(
+            DVec2::new(left, y),
+            3.5,
+            true,
+            black,
+            &format!("{}.", i + 1),
+        );
+        y = c.paragraph(DVec2::new(left + 6., y), width - 6., 3.5, false, t(step)) + 1.5;
+    }
+    if scale != DVec2::ONE {
+        y += 1.;
+        c.text(
+            DVec2::new(left, y),
+            3.2,
+            false,
+            grey,
+            &format!(
+                "{} {:.1} %, {} {:.1} %",
+                t("Corrected for your printer: across"),
+                scale.x * 100.,
+                t("down"),
+                scale.y * 100.
+            ),
+        );
+        y += 5.;
+    }
+    // The test square and ruler on the left, the line legend on the right.
+    y += 4.;
+    c.text(DVec2::new(left, y), 3.8, true, black, t("Test square"));
+    let square_top = y + 3.;
+    c.test_square(DVec2::new(left, square_top), scale, SQUARE_INK);
+    let ruler_y = square_top + TEST_SQUARE_MM * scale.y + 6.;
+    c.ruler(
+        DVec2::new(left, ruler_y),
+        100.,
+        scale.x,
+        Ink::solid(black, 0.3),
+    );
+    let legend_x = left + 112.;
+    if legend_x + 60. < size.x {
+        c.text(DVec2::new(legend_x, y), 3.8, true, black, t("Lines"));
+        let mut ly = square_top + 4.;
+        for (style, label) in [
+            (Style::Sewing, "Sewing line"),
+            (Style::Cutting, "Cutting line (with seam allowance)"),
+            (Style::Notch, "Notch"),
+            (Style::Internal, "Internal line"),
+        ] {
+            c.path(
+                &[DVec2::new(legend_x, ly), DVec2::new(legend_x + 14., ly)],
+                false,
+                ink(style, false),
+            );
+            c.text(
+                DVec2::new(legend_x + 17., ly + 1.1),
+                3.2,
+                false,
+                black,
+                t(label),
+            );
+            ly += 7.;
+        }
+    }
+    y = ruler_y + 14.;
+    // The page map.
+    if paper.framed() && rows * columns > 1 {
+        c.text(
+            DVec2::new(left, y),
+            3.8,
+            true,
+            black,
+            t("How the pages fit together"),
+        );
+        y += 4.;
+        let room = DVec2::new(width, (size.y - y - 16.).max(20.));
+        let cell = (room.x / columns as f64).min(room.y / rows as f64).min(26.);
+        for r in 0..rows {
+            for col in 0..columns {
+                let at = DVec2::new(left + col as f64 * cell, y + r as f64 * cell);
+                let corners = [
+                    at,
+                    at + DVec2::new(cell, 0.),
+                    at + DVec2::splat(cell),
+                    at + DVec2::new(0., cell),
+                ];
+                if present(r, col) {
+                    c.path(&corners, true, Ink::solid(black, 0.3));
+                    c.text(
+                        at + DVec2::new(cell * 0.5 - 3., cell * 0.5 + 1.5),
+                        (cell * 0.22).clamp(2.2, 5.),
+                        true,
+                        black,
+                        &tile_name(r, col),
                     );
-                    bytes.extend(pdf_string(text));
-                    bytes.extend_from_slice(b" Tj ET\n");
+                } else {
+                    c.path(
+                        &corners,
+                        true,
+                        Ink {
+                            rgb: [0.75, 0.75, 0.75],
+                            width: 0.2,
+                            dash: "[1 1] 0",
+                        },
+                    );
                 }
             }
         }
-        bytes.extend_from_slice(b"Q\n");
-        contents.push(bytes);
     }
-    // The file: catalog, page tree, font, information, then each page and its content.
-    let n = tiles.len();
+    c.text(
+        DVec2::new(left, size.y - 10.),
+        2.6,
+        false,
+        grey,
+        t("Made with FashionCraft"),
+    );
+    c.finish()
+}
+
+/// `paper`'s name in `language`.
+fn paper_name(language: PrintLanguage, paper: Paper) -> &'static str {
+    if language == PrintLanguage::English {
+        return paper.label();
+    }
+    match paper {
+        Paper::Letter => "Carta",
+        Paper::A0 => "A0 (copistería)",
+        Paper::Arch36x48 => "36 × 48 in (copistería)",
+        Paper::Roll24 => "Rollo de plóter, 24 in",
+        Paper::Roll36 => "Rollo de plóter, 36 in",
+        Paper::Roll42 => "Rollo de plóter, 42 in",
+        Paper::Sheet => "Una hoja",
+        Paper::Projector => "Proyector",
+        other => other.label(),
+    }
+}
+
+/// A page with a 100 mm square to measure, on `paper` (A4 for the papers without a cut
+/// size), to correct a printer that is a little off ([`PrintOptions::measured_check_mm`]).
+pub fn printer_check_pdf(paper: Paper, language: PrintLanguage) -> Vec<u8> {
+    let size = paper.size_mm().unwrap_or(DESK_PAPER_MM);
+    let t = |en: &'static str| tr(language, en);
+    let black = [0., 0., 0.];
+    let left = 18.;
+    let width = size.x - 2. * left;
+    let mut c = Canvas::new(size);
+    c.text(DVec2::new(left, 24.), 7., true, black, t("Printer check"));
+    let mut y = 36.;
+    for (i, &step) in [
+        "Print this page at 100 % (“Actual size”) on the paper you will print the pattern on, with borderless printing off.",
+        "Measure the square across and down, in millimetres, as exactly as you can.",
+        "Type both numbers in FashionCraft (File › Snapshot › 2D patterns at 1:1 › Check the printer). The pattern is then scaled so it prints at its true size on this printer and paper.",
+    ]
+    .iter()
+    .enumerate()
+    {
+        c.text(
+            DVec2::new(left, y),
+            3.6,
+            true,
+            black,
+            &format!("{}.", i + 1),
+        );
+        y = c.paragraph(DVec2::new(left + 6., y), width - 6., 3.6, false, t(step)) + 1.5;
+    }
+    let side = CHECK_SQUARE_MM;
+    let at = DVec2::new((size.x - side) / 2., y + 16.);
+    c.path(
+        &[
+            at,
+            at + DVec2::new(side, 0.),
+            at + DVec2::splat(side),
+            at + DVec2::new(0., side),
+        ],
+        true,
+        Ink::solid(black, 0.35),
+    );
+    let thin = Ink::solid(black, 0.15);
+    for mm in (0..=100).step_by(10) {
+        let d = f64::from(mm);
+        let tick = if mm % 50 == 0 { 5. } else { 3. };
+        c.path(
+            &[at + DVec2::new(d, 0.), at + DVec2::new(d, -tick)],
+            false,
+            thin,
+        );
+        c.path(
+            &[at + DVec2::new(0., d), at + DVec2::new(-tick, d)],
+            false,
+            thin,
+        );
+    }
+    c.text(
+        at + DVec2::new(side / 2. - 8., -7.),
+        3.4,
+        true,
+        black,
+        "100 mm",
+    );
+    for (k, label) in ["Across", "Down"].iter().enumerate() {
+        c.text(
+            at + DVec2::new(side / 2. - 22., side / 2. + 7. * k as f64),
+            3.4,
+            false,
+            black,
+            &format!("{}: ______ mm", t(label)),
+        );
+    }
+    c.text(
+        DVec2::new(left, size.y - 10.),
+        2.6,
+        false,
+        [0.4, 0.4, 0.4],
+        t("Made with FashionCraft"),
+    );
+    write_pdf(&[(size, c.finish())], t("Printer check"))
+}
+
+/// The file: catalog (with `/PrintScaling /None`), page tree, two fonts, information, then
+/// each page (its size in millimetres) and its content.
+fn write_pdf(pages: &[(DVec2, Vec<u8>)], title: &str) -> Vec<u8> {
+    const FIRST_PAGE: usize = 6;
+    let n = pages.len();
     let mut objects: Vec<Vec<u8>> = vec![
-        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Catalog /Pages 2 0 R /ViewerPreferences << /PrintScaling /None >> >>".to_vec(),
         format!(
             "<< /Type /Pages /Kids [{}] /Count {n} >>",
             (0..n)
-                .map(|k| format!("{} 0 R", 5 + 2 * k))
+                .map(|k| format!("{} 0 R", FIRST_PAGE + 2 * k))
                 .collect::<Vec<_>>()
                 .join(" ")
         )
         .into_bytes(),
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
             .to_vec(),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>"
+            .to_vec(),
     ];
     let mut info = b"<< /Producer (FashionCraft) /Title ".to_vec();
-    info.extend(pdf_string(&format!("{} at 1:1", template.name)));
+    info.extend(pdf_string(title));
     info.extend_from_slice(b" >>");
     objects.push(info);
-    for (k, content) in contents.into_iter().enumerate() {
+    for (k, (size, content)) in pages.iter().enumerate() {
         objects.push(
             format!(
-                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {:.3} {:.3}] /Resources << /Font << /F1 3 0 R >> >> /Contents {} 0 R >>",
-                page.x * PT,
-                page.y * PT,
-                6 + 2 * k
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {:.3} {:.3}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents {} 0 R >>",
+                size.x * PT,
+                size.y * PT,
+                FIRST_PAGE + 1 + 2 * k
             )
             .into_bytes(),
         );
         let mut stream = format!("<< /Length {} >>\nstream\n", content.len()).into_bytes();
-        stream.extend(content);
+        stream.extend_from_slice(content);
         stream.extend_from_slice(b"\nendstream");
         objects.push(stream);
     }
@@ -404,17 +1320,10 @@ pub fn print_pattern_pdf(
     }
     pdf.extend_from_slice(
         format!(
-            "trailer\n<< /Size {} /Root 1 0 R /Info 4 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+            "trailer\n<< /Size {} /Root 1 0 R /Info 5 0 R >>\nstartxref\n{xref}\n%%EOF\n",
             objects.len() + 1
         )
         .as_bytes(),
     );
-    Ok((
-        pdf,
-        PdfSummary {
-            pages: n,
-            rows,
-            columns,
-        },
-    ))
+    pdf
 }

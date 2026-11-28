@@ -129,7 +129,9 @@ Materials, Avatar, Animation, Render, Display, Settings and Window.
   internal lines, shapes and darts; mirrored pieces, booleans, trace, cut and sew, slash and
   spread, merge and unfold; rulers, smart guides and grid snapping. T-shirt, skirt and trousers
   drafted from measurements. DXF-AAMA and DXF-ASTM import and export for pattern CAD, plotters
-  and cutters; DXF and SVG import; and a 1:1 PDF print of the patterns.
+  and cutters; DXF and SVG import; and a 1:1 PDF print of the patterns for a home printer, a
+  print shop, a plotter roll or a projector, with a test square on every page, a page of
+  instructions and a printer check ([printing](docs/printing.md)).
 - **Grading:** sizes and grade rules, points of measure with tolerances, a review that lays every
   size over the base, and the `.rul` rule table.
 - **Sewing:** segment, free and M:N sewing, automatic sewing, easing, length checks, pleats, seams

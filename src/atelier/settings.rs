@@ -74,6 +74,12 @@ pub(super) struct Preferences {
     pub(super) home_at_startup: bool,
     /// Projects opened or saved last, newest first (File › Open recent, the Home screen).
     pub(super) recent_projects: Vec<std::path::PathBuf>,
+    /// What the 100 mm square of the printer check page measured, mm across and down, by
+    /// paper (File › Snapshot › 2D patterns at 1:1 › Check the printer); a paper not listed
+    /// prints uncorrected.
+    pub(super) printer_check_mm: std::collections::BTreeMap<String, [f64; 2]>,
+    /// Whether the 1:1 print starts with its page of instructions, test square and page map.
+    pub(super) print_cover: bool,
     /// Whether the simulation pauses itself, and stops redrawing, once the cloth has come to
     /// rest; it carries on at the next change.
     pub(super) sleep_at_rest: bool,
@@ -195,6 +201,8 @@ impl Default for Preferences {
             ai: Default::default(),
             home_at_startup: true,
             recent_projects: Vec::new(),
+            printer_check_mm: Default::default(),
+            print_cover: true,
             sleep_at_rest: true,
         }
     }
@@ -229,6 +237,12 @@ impl Preferences {
                 self.user_poses.remove(&last);
             }
         }
+        // A printer correction a hand-edited file put out of range prints uncorrected.
+        use fashioncraft::garment::print_pdf::{CHECK_MAX_MM, CHECK_MIN_MM};
+        self.printer_check_mm.retain(|_, m| {
+            m.iter()
+                .all(|v| v.is_finite() && (CHECK_MIN_MM..=CHECK_MAX_MM).contains(v))
+        });
     }
 }
 

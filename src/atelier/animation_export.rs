@@ -364,40 +364,106 @@ impl Atelier {
         self.authoring.media3d.print.open = true;
     }
 
-    /// The 1:1 pattern print options: the paper to tile over, and PDF or SVG.
+    /// The 1:1 pattern print options: the paper, the instructions page, PDF or SVG, and the
+    /// correction for a printer that is a little off.
     pub(super) fn print_window(&mut self, ctx: &egui::Context) {
+        use fashioncraft::garment::print_pdf::{CHECK_MAX_MM, CHECK_MIN_MM, Paper};
         if !self.authoring.media3d.print.open {
             return;
         }
         let ui_lang = self.prefs.language;
         let mut open = true;
-        let (mut pdf, mut svg) = (false, false);
+        let (mut pdf, mut svg, mut check) = (false, false, false);
         let paper = &mut self.authoring.media3d.print.paper;
+        let prefs = &mut self.prefs;
         egui::Window::new(i18n::tr(ui_lang, "2D patterns at 1:1"))
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
             .show(ctx, |ui| {
+                ui.set_max_width(380.);
                 super::workspace::prop_row(ui, i18n::tr(ui_lang, "Paper"), |ui| {
                     egui::ComboBox::from_id_salt("print.paper")
                         .selected_text(i18n::tr(ui_lang, paper.label()))
                         .show_ui(ui, |ui| {
-                            for p in fashioncraft::garment::print_pdf::Paper::ALL {
+                            for p in Paper::ALL {
                                 ui.selectable_value(paper, p, i18n::tr(ui_lang, p.label()));
                             }
                         });
                 });
-                ui.small(i18n::tr(ui_lang, "Pieces at actual size, tiled over framed pages to trim and tape edge to edge. Print at 100% and check the 100 mm ruler."));
+                ui.small(i18n::tr(
+                    ui_lang,
+                    match *paper {
+                        Paper::Sheet => "Pieces at actual size on one page as large as the pattern, for a plotter or a print shop.",
+                        Paper::Projector => "Pieces at actual size in light lines on black, to project onto the cutting table. Zoom until the test square measures 50 mm.",
+                        p if p.roll_width_mm().is_some() => "Pieces at actual size in strips down the roll, framed and matched by triangles.",
+                        _ => "Pieces at actual size, tiled over framed pages: trim along the frames and tape the pages so the triangles with the same names make diamonds.",
+                    },
+                ));
+                if *paper != Paper::Projector {
+                    ui.checkbox(
+                        &mut prefs.print_cover,
+                        i18n::tr(ui_lang, "Instructions page first, with the test square and the page map"),
+                    );
+                }
+                ui.small(i18n::tr(ui_lang, "Every page has a 50 mm test square. Print at 100 % (actual size), never “fit to page”."));
                 ui.horizontal(|ui| {
                     pdf = ui.button(i18n::tr(ui_lang, "Save PDF…")).clicked();
                     svg = ui.button(i18n::tr(ui_lang, "Save SVG (one sheet)…")).clicked();
                 });
+                ui.add_space(4.);
+                egui::CollapsingHeader::new(i18n::tr(ui_lang, "Check the printer"))
+                    .id_salt("print.check")
+                    .show(ui, |ui| {
+                        ui.small(i18n::tr(ui_lang, "If the test square prints a little off at 100 %, print the check page on this paper, measure its 100 mm square and type what you measured. It is kept for this paper."));
+                        check = ui.button(i18n::tr(ui_lang, "Save the check page…")).clicked();
+                        let key = paper.key().to_owned();
+                        let mut measured = prefs
+                            .printer_check_mm
+                            .get(&key)
+                            .copied()
+                            .unwrap_or([100.; 2]);
+                        let before = measured;
+                        for (value, label) in measured
+                            .iter_mut()
+                            .zip(["Measured across", "Measured down"])
+                        {
+                            super::workspace::prop_row(ui, i18n::tr(ui_lang, label), |ui| {
+                                ui.add(
+                                    egui::DragValue::new(value)
+                                        .range(CHECK_MIN_MM..=CHECK_MAX_MM)
+                                        .speed(0.1)
+                                        .fixed_decimals(1)
+                                        .suffix(" mm"),
+                                );
+                            });
+                        }
+                        if measured != before {
+                            prefs.printer_check_mm.insert(key.clone(), measured);
+                        }
+                        if measured == [100.; 2] {
+                            prefs.printer_check_mm.remove(&key);
+                            ui.small(i18n::tr(ui_lang, "No correction: the pattern prints as drawn."));
+                        } else {
+                            ui.small(format!(
+                                "{} {:.1} % · {:.1} %",
+                                i18n::tr(ui_lang, "Corrected for this printer, across and down:"),
+                                100. * 100. / measured[0],
+                                100. * 100. / measured[1]
+                            ));
+                            if ui.button(i18n::tr(ui_lang, "No correction")).clicked() {
+                                prefs.printer_check_mm.remove(&key);
+                            }
+                        }
+                    });
             });
         self.authoring.media3d.print.open &= open;
         let saved = if pdf {
             self.save_print(true)
         } else if svg {
             self.save_print(false)
+        } else if check {
+            self.save_printer_check().map(|_| false)
         } else {
             return;
         };
@@ -408,7 +474,51 @@ impl Atelier {
         }
     }
 
-    /// Save the patterns at 1:1 as a tiled PDF or a one-sheet SVG; whether a file was saved.
+    /// The print options for the paper chosen, in the interface language.
+    fn print_options(&self) -> fashioncraft::garment::print_pdf::PrintOptions {
+        use fashioncraft::garment::print_pdf::{PrintLanguage, PrintOptions};
+        let paper = self.authoring.media3d.print.paper;
+        PrintOptions {
+            paper,
+            cover: self.prefs.print_cover,
+            measured_check_mm: self
+                .prefs
+                .printer_check_mm
+                .get(paper.key())
+                .copied()
+                .unwrap_or([100.; 2]),
+            language: match self.prefs.language {
+                i18n::Language::English => PrintLanguage::English,
+                i18n::Language::Spanish => PrintLanguage::Spanish,
+            },
+        }
+    }
+
+    /// Save the printer check page for the paper chosen.
+    fn save_printer_check(&mut self) -> Result<(), String> {
+        let options = self.print_options();
+        let Some(path) = FileDialog::new()
+            .add_filter("PDF", &["pdf"])
+            .set_file_name("printer-check.pdf")
+            .save_file()
+        else {
+            return Ok(());
+        };
+        let bytes =
+            fashioncraft::garment::print_pdf::printer_check_pdf(options.paper, options.language);
+        std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+        self.status = format!(
+            "{} {}",
+            i18n::tr(
+                self.prefs.language,
+                "Printer check page saved: print it at 100 % and measure its square ·"
+            ),
+            path.display()
+        );
+        Ok(())
+    }
+
+    /// Save the patterns at 1:1 as a PDF or a one-sheet SVG; whether a file was saved.
     fn save_print(&mut self, pdf: bool) -> Result<bool, String> {
         let (filter, extension, name) = if pdf {
             ("PDF", "pdf", "patterns-1to1.pdf")
@@ -424,9 +534,10 @@ impl Atelier {
         };
         let template = &self.project.template;
         let (bytes, pages) = if pdf {
-            let paper = self.authoring.media3d.print.paper;
-            let (bytes, summary) =
-                fashioncraft::garment::print_pdf::print_pattern_pdf(template, paper)?;
+            let (bytes, summary) = fashioncraft::garment::print_pdf::print_pattern_pdf(
+                template,
+                &self.print_options(),
+            )?;
             (bytes, summary.pages)
         } else {
             let svg = fashioncraft::garment::export::print_pattern_svg(template)?;
