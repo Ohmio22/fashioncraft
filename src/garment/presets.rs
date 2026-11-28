@@ -136,6 +136,7 @@ pub fn basic(kind: GarmentKind, subdivisions: u32) -> GarmentTemplate {
             },
             pins: vec![],
             pin_points: vec![],
+            cutting: Default::default(),
             layout_2d: None,
             layout_rotation_degrees: 0.,
         })
@@ -1155,6 +1156,7 @@ pub fn shirt_around(
             layout_rotation_degrees: 0.,
             pins: vec![],
             pin_points: vec![],
+            cutting: Default::default(),
         });
     }
     template.name = format!(

@@ -15,7 +15,7 @@ use crate::{
         markings::{self, MAX_ALLOWANCE_M, MAX_NOTCH_LENGTH_M, Notch, NotchKind},
         meshing::MeshingSettings,
         polygon::PolygonPattern,
-        template::{Panel, Placement},
+        template::{CutInfo, Panel, Placement},
         trims::TrimKind,
     },
     model::Pattern,
@@ -23,11 +23,12 @@ use crate::{
 use glam::{DVec2, DVec3};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Per-piece facts the garment does not hold, chosen when exporting.
+/// Per-piece facts chosen when exporting.
 #[derive(Clone, Debug, Default)]
 pub struct PieceOptions {
     pub size: String,
-    /// How many of each piece to cut, by panel id; one as drawn when absent.
+    /// How many of each piece to cut for this export only, by panel id; the piece's own
+    /// cutting data when absent.
     pub quantities: BTreeMap<String, Quantity>,
     /// Only these panels, by id; every panel when `None`.
     pub panels: Option<BTreeSet<String>>,
@@ -143,6 +144,7 @@ pub fn piece(
         .find(|f| f.id == panel.fabric)
         .map(|f| f.name.clone())
         .unwrap_or_default();
+    let cutting = &panel.cutting;
     let mut piece = Piece {
         name: panel.name.clone(),
         size: options.size.clone(),
@@ -150,8 +152,14 @@ pub fn piece(
             .quantities
             .get(&panel.id)
             .copied()
-            .unwrap_or_default(),
+            .unwrap_or(Quantity {
+                right: cutting.right,
+                left: cutting.left,
+            }),
         material: fabric,
+        category: cutting.category.clone(),
+        mirror: panel.fold_line().map(|[a, b]| [out(a), out(b)]),
+        annotations: cutting.notes.clone(),
         ..Default::default()
     };
     let Some(polygon) = &panel.polygon else {
@@ -839,7 +847,7 @@ pub fn convert(piece: &Piece) -> Result<Converted, String> {
     }
     if !piece.annotations.is_empty() {
         notes.push(format!(
-            "Texts not imported: {}",
+            "Texts kept as the piece's cutting notes: {}",
             piece.annotations.join(" · ")
         ));
     }
@@ -910,6 +918,30 @@ fn simplify(points: &mut Vec<DVec2>, limit: usize) -> f64 {
             return tolerance;
         }
         tolerance *= 1.5;
+    }
+}
+
+/// A piece's cutting data as the file gives it: its quantity, the boundary its mirror line
+/// lies on, its category and its other texts as notes, cut to what a panel holds.
+fn cutting_of(piece: &Piece, fold_edge: Option<String>) -> CutInfo {
+    let max = CutInfo::MAX_COUNT;
+    let line = |text: &str, limit: usize| -> String {
+        text.chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .take(limit)
+            .collect()
+    };
+    CutInfo {
+        right: piece.quantity.right.min(max),
+        left: piece.quantity.left.min(max),
+        fold_edge,
+        category: line(&piece.category, CutInfo::MAX_CATEGORY),
+        notes: piece
+            .annotations
+            .iter()
+            .take(CutInfo::MAX_NOTES)
+            .map(|n| line(n, CutInfo::MAX_NOTE))
+            .collect(),
     }
 }
 
@@ -984,6 +1016,7 @@ pub fn prepare(
             layout_rotation_degrees: 0.,
             pins: vec![],
             pin_points: vec![],
+            cutting: cutting_of(piece, converted.fold_edge),
         });
         x += converted.size.x + 0.1;
         selected_id = Some(id);

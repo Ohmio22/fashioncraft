@@ -1,5 +1,19 @@
 # Repository handoff
 
+## Workshop DXF and cutting data — 28 November 2026
+
+Read [dxf-aama-astm.md](dxf-aama-astm.md). The DXF-AAMA/ASTM reader matches the piece keys on
+every layer, so `Piece Name:` on the annotation layer 15 names the piece (fixture
+`tests/fixtures/dxf-aama/handmade-layer15-aama.dxf`). The writer now gets buttons as drill holes
+(13), buttonholes as internal lines, the fold line (6), `Category:` and notes (15); layers 6 and
+13 are declared only when used, so the sample files are byte for byte as before. Each panel
+stores `cutting: CutInfo` (quantity R/L, fold boundary, category, notes), edited in the Piece
+inspector (`atelier/cutting_ui.rs`, `Command::SetPanelCutting`), read by the export, the import
+and the 1:1 PDF label. It is excluded from `same_physics`, `only_appearance_changed` and the
+fitting mesh signature (`tests/cutting_data.rs`). Limits: a piece cut on the fold stays drawn and
+simulated as a half (no live symmetric edit); a renamed fold boundary is ignored, not migrated;
+imported drill holes are still not kept (no drill-hole object in the model).
+
 ## Vicu, the Assistant's mascot — 28 November 2026
 
 `src/atelier/vicu.rs` draws the Assistant's vicuña (artwork in `assets/branding/vicu/`, see its

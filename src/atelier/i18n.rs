@@ -3806,6 +3806,37 @@ fn spanish(text: &str) -> Option<&'static str> {
         "Avatars" => "Avatares",
         "Images" => "Imágenes",
         "Add to piece" => "Añadir a la pieza",
+        "Cutting" => "Corte",
+        "Cutting data" => "Datos de corte",
+        "on the fold" => "al doblez",
+        "On the fold" => "Al doblez",
+        "Not on the fold" => "Sin doblez",
+        "Cut" => "Cortar",
+        "as drawn" => "como está",
+        "mirrored" => "en espejo",
+        "missing" => "no existe",
+        "Category" => "Categoría",
+        "Notes for the cutter" => "Notas para el cortador",
+        "Cut on the fold along" => "Cortar al doblez por",
+        "Back to the piece's cutting data" => "Volver a los datos de corte de la pieza",
+        "How many to cut as drawn, and how many mirrored (the other half of a left/right pair)" => {
+            "Cuántas cortar como están y cuántas en espejo (la otra mitad de un par izquierda/derecha)"
+        }
+        "The straight boundary the piece is laid on the fold along; the DXF export writes it as the mirror line. The piece stays drawn as a half." => {
+            "El borde recto que se apoya en el doblez de la tela; la exportación DXF lo escribe como línea de espejo. La pieza sigue dibujada como una mitad."
+        }
+        "What the piece is cut from in the cutting room: shell, lining, interfacing…" => {
+            "De qué se corta la pieza en el taller de corte: tela exterior, forro, entretela…"
+        }
+        "Cutting data never changes the drape. The DXF-AAMA/ASTM export and the 1:1 print use it." => {
+            "Los datos de corte nunca cambian la caída. Los usan la exportación DXF-AAMA/ASTM y la impresión 1:1."
+        }
+        "As drawn, and mirrored (the file's Quantity: R,L). Each piece starts from its cutting data; a change here is for this export only." => {
+            "Como están y en espejo (el Quantity: R,L del archivo). Cada pieza parte de sus datos de corte; un cambio aquí vale solo para esta exportación."
+        }
+        "Each piece is a block with its cut and sew lines, notches, grain line, fold line, buttons as drill holes, name, size, quantity, category and notes. Curves are written as points within 0.25 mm. A graded garment goes out in its base size, with its grade rules in a .rul file beside the DXF." => {
+            "Cada pieza es un bloque con su línea de corte y de costura, piquetes, línea de hilo, línea de doblez, botones como taladros, nombre, talla, cantidad, categoría y notas. Las curvas se escriben como puntos a menos de 0,25 mm. Una prenda escalada sale en su talla base, con sus reglas de escalado en un archivo .rul junto al DXF."
+        }
         "Fit a fabric to a workshop's tests of your own" => {
             "Ajusta un tejido a los ensayos de taller del tuyo"
         }

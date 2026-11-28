@@ -1656,6 +1656,7 @@ impl Atelier {
         self.activation_properties(ui, &panel);
         self.existing_seams(ui);
         self.sewing_audit_controls(ui);
+        self.piece_cutting(ui, &panel);
         self.piece_trims(ui, &panel.id);
         self.piece_graphics(ui, &panel.id);
         self.arrangement_properties(ui, &panel);

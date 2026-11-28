@@ -59,7 +59,8 @@ pub(super) struct ExportUi {
     units: Units,
     size: String,
     selected_only: bool,
-    /// Pieces to cut as drawn and mirrored, by panel id.
+    /// Pieces to cut as drawn and mirrored for this export only, by panel id; a piece
+    /// without one is written with its own cutting data.
     quantities: BTreeMap<String, Quantity>,
 }
 
@@ -111,23 +112,40 @@ impl ExportUi {
                 egui::CollapsingHeader::new(super::workspace::section(tr("Pieces to cut")))
                     .id_salt("dxf-aama.quantities")
                     .show(ui, |ui| {
-                        ui.small(tr("As drawn, and mirrored (the file's Quantity: R,L)."));
+                        ui.small(tr("As drawn, and mirrored (the file's Quantity: R,L). Each piece starts from its cutting data; a change here is for this export only."));
                         egui::ScrollArea::vertical().max_height(220.).show(ui, |ui| {
                             for panel in &template.panels {
-                                let q = self.quantities.entry(panel.id.clone()).or_default();
+                                let own = Quantity {
+                                    right: panel.cutting.right,
+                                    left: panel.cutting.left,
+                                };
+                                let mut q = self.quantities.get(&panel.id).copied().unwrap_or(own);
+                                let mut changed = false;
+                                let mut reset = false;
                                 ui.horizontal(|ui| {
                                     ui.add(
                                         egui::Label::new(&panel.name)
                                             .truncate(),
                                     );
-                                    ui.add(egui::DragValue::new(&mut q.right).range(0..=99));
+                                    changed |= ui.add(egui::DragValue::new(&mut q.right).range(0..=999)).changed();
                                     ui.label("+");
-                                    ui.add(egui::DragValue::new(&mut q.left).range(0..=99));
+                                    changed |= ui.add(egui::DragValue::new(&mut q.left).range(0..=999)).changed();
+                                    if self.quantities.contains_key(&panel.id) {
+                                        reset = ui
+                                            .small_button("↺")
+                                            .on_hover_text(tr("Back to the piece's cutting data"))
+                                            .clicked();
+                                    }
                                 });
+                                if reset || (changed && q == own) {
+                                    self.quantities.remove(&panel.id);
+                                } else if changed {
+                                    self.quantities.insert(panel.id.clone(), q);
+                                }
                             }
                         });
                     });
-                ui.small(tr("Each piece is a block with its cut and sew lines, notches, grain line, name, size and quantity. Curves are written as points within 0.25 mm. A graded garment goes out in its base size, with its grade rules in a .rul file beside the DXF."));
+                ui.small(tr("Each piece is a block with its cut and sew lines, notches, grain line, fold line, buttons as drill holes, name, size, quantity, category and notes. Curves are written as points within 0.25 mm. A graded garment goes out in its base size, with its grade rules in a .rul file beside the DXF."));
                 save = button(ui, "dxf-aama.save", tr("Save DXF…"), true);
             });
         self.open &= open;
@@ -487,7 +505,7 @@ impl ImportUi {
                     for (i, piece) in file.pieces.iter().enumerate() {
                         let review = &self.reviews[i];
                         let mut checked = self.selected.contains(&i);
-                        let title = format!(
+                        let mut title = format!(
                             "{} · {} {} · ×{},{} · {}",
                             piece.name,
                             tr("size"),
@@ -496,6 +514,9 @@ impl ImportUi {
                             piece.quantity.left,
                             piece.material
                         );
+                        if !piece.category.is_empty() && piece.category != piece.material {
+                            title.push_str(&format!(" · {}", piece.category));
+                        }
                         let r = ui
                             .push_id(("aama.piece", i), |ui| {
                                 ui.add_enabled(review.is_ok(), egui::Checkbox::new(&mut checked, title))
@@ -528,6 +549,9 @@ impl ImportUi {
                                         format!(" · {}", tr("seam allowance"))
                                     }
                                 ));
+                                if let Some(edge) = &c.fold_edge {
+                                    ui.small(format!("{} {edge}", tr("Cut on the fold along")));
+                                }
                                 for note in &c.notes {
                                     ui.colored_label(egui::Color32::YELLOW, note);
                                 }

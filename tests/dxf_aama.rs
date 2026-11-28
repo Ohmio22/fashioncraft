@@ -14,6 +14,7 @@ use fashioncraft::garment::{
     meshing::MeshingSettings,
     polygon::PolygonPattern,
     presets::{TshirtMeasurements, tshirt},
+    template::CutInfo,
     trims::{Trim, TrimKind},
 };
 use glam::{DVec2, DVec3};
@@ -737,6 +738,89 @@ fn buttons_and_buttonholes_go_out_as_workshop_marks() {
     // The other pieces carry no marks, and the files without trims are as before
     // (`sample_files_are_current_and_reopen`).
     assert!(file.pieces[1].drill_holes.is_empty());
+}
+
+/// The pieces' own cutting data goes into the file (quantity, fold line, category, notes)
+/// and comes back into the new panels; an export's own quantities still win.
+#[test]
+fn cutting_data_goes_out_and_comes_back() {
+    let mut t = sample();
+    t.panels[0].cutting = CutInfo {
+        right: 1,
+        left: 1,
+        ..Default::default()
+    };
+    // The pocket is a half cut on the fold along its straight left boundary.
+    t.panels[2].cutting = CutInfo {
+        right: 2,
+        left: 0,
+        fold_edge: Some("left".into()),
+        category: "Lining".into(),
+        notes: vec!["Nap up".into()],
+    };
+    t.compile().unwrap();
+    let own = PieceOptions {
+        size: "M".into(),
+        ..Default::default()
+    };
+    let pieces = template::pieces(&t, &own).unwrap();
+    let text = String::from_utf8(
+        write(&pieces, &write_options(Dialect::Astm, Units::Millimetres)).unwrap(),
+    )
+    .unwrap();
+    assert!(text.contains("Piece Name: Front\n"));
+    assert!(text.contains("Quantity: 1,1\n"));
+    assert!(
+        text.contains("Quantity: 1,0\n"),
+        "the back keeps the default"
+    );
+    assert!(text.contains("Quantity: 2,0\n"));
+    assert!(text.contains("Category: Lining\n"));
+    assert!(text.contains("Nap up\n"));
+    assert_eq!(text.matches("LINE\n  8\n6\n").count(), 1);
+
+    let file = read(&text, ReadOptions::default()).unwrap();
+    assert!(file.issues.is_empty(), "{:#?}", file.issues);
+    assert_eq!(file.pieces[0].name, "Front");
+    assert_eq!(file.pieces[0].quantity, Quantity { right: 1, left: 1 });
+    let edit = template::prepare(
+        &t,
+        &file,
+        &[0, 1, 2],
+        &t.fabrics[0].id,
+        MeshingSettings {
+            target_edge_m: 0.03,
+            ..Default::default()
+        },
+        DVec3::new(3., 1.5, 0.),
+    )
+    .unwrap();
+    let added = &edit.template.panels[3..];
+    assert_eq!(added[0].name, "Front");
+    assert_eq!((added[0].cutting.right, added[0].cutting.left), (1, 1));
+    assert!(added[1].cutting.is_default());
+    let pocket = &added[2].cutting;
+    assert_eq!((pocket.right, pocket.left), (2, 0));
+    assert_eq!(pocket.category, "Lining");
+    assert_eq!(pocket.notes, ["Nap up"]);
+    // The fold boundary is renamed on import; it is the same line of the piece.
+    let [a, b] = added[2].fold_line().expect("fold line");
+    let original = t.panels[2].fold_line().unwrap();
+    let lo = bounds_min(
+        &t.panels[2]
+            .polygon
+            .as_ref()
+            .unwrap()
+            .outer_points()
+            .unwrap(),
+    );
+    assert!((a - (original[0] - lo)).length() < 2e-5, "{a}");
+    assert!((b - (original[1] - lo)).length() < 2e-5, "{b}");
+
+    // The export dialog's own quantities win over the piece's.
+    let pieces = template::pieces(&t, &options()).unwrap();
+    assert_eq!(pieces[2].quantity, Quantity { right: 2, left: 0 });
+    assert_eq!(pieces[0].quantity, Quantity { right: 1, left: 1 });
 }
 
 /// The sample garment as FashionCraft writes it, kept in the repository for workshops and

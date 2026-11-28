@@ -881,6 +881,7 @@ pub fn prepare(
             layout_rotation_degrees: 0.,
             pins: vec![],
             pin_points: vec![],
+            cutting: Default::default(),
         });
         offset += size.x + 0.1;
         selected_id = Some(id);

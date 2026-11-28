@@ -62,6 +62,8 @@ mod chrome;
 mod command_palette;
 #[path = "atelier/commands.rs"]
 mod commands;
+#[path = "atelier/cutting_ui.rs"]
+mod cutting_ui;
 #[path = "atelier/demo.rs"]
 mod demo;
 #[path = "atelier/demo_cargo.rs"]
