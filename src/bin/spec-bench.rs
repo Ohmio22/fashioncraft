@@ -208,6 +208,9 @@ fn drape(
         "waist_seam_cm": waist_seam(&scene.garment, &scene.state.x).map(|y| (y * 1000.).round() / 10.),
         "body_waist_cm": (body.waist_y * 1000.).round() / 10.,
         "fastest": fastest(&scene.garment, &scene.state.v),
+        // How far over the bust points the cloth reaches, and side seams standing off the body.
+        "bust_cover_cm": report["bust_cover"]["cm_over_bust_point"],
+        "side_fins": report["side_fins"],
         "simulated_s": (scene.state.time * 100.).round() / 100.,
         "at_rest_s": at_rest.map(|t| (t * 100.).round() / 100.),
         "wall_s": (wall * 10.).round() / 10.,
