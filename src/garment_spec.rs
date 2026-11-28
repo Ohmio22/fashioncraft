@@ -872,10 +872,13 @@ pub fn compile(
         );
     }
     let hip = (body.hip + if fitted { 0.04 } else { 0.08 }) / 4.;
+    // A shift hangs straight from the underarm: its waist is as wide as its bust, and the skirt
+    // (or a top's hem) widens to the hip below it. Cut out to the hip from the underarm, as it
+    // was, its side seams spread away from the narrowing body and stood out in fins under the arms.
     let waist = if fitted {
         (body.waist + 0.03) / 4.
     } else {
-        chest.max(hip)
+        chest
     };
     let block = Block {
         neck,
@@ -899,7 +902,11 @@ pub fn compile(
         close_knit: knit,
         // A quarter of the bust's prominence over the waist, 1.5 to 4.5 cm: on the 161 cm and
         // 175 cm avatars a front no longer than the back rode 6–8 cm up over the bust.
-        bust_length: (0.25 * (body.bust - body.waist)).clamp(0.015, 0.045),
+        bust_length: (0.25 * (body.bust - body.waist)).clamp(0.015, 0.045)
+            // A shift's ease leaves room over the bust: a full dart, its cloth not pulled flat,
+            // folded out at the side seam in a fin under the arm (seven tenths of one still did,
+            // and with half the jersey tee was slow to settle); a third of one is kept.
+            * if fitted { 1. } else { 0.3 },
         // On the 161 cm and 175 cm avatars a bodice hung from the shoulders sat 2 cm above the
         // shoulder line (the neck's slope) and lost about 2.5 cm more going round the body: its
         // waist rode 4.5–5.5 cm above the body's, a top's hem as much. With 6 cm it falls within
@@ -2478,6 +2485,26 @@ mod tests {
             assert!(!s.allow_ease);
             assert!((side_length(&t, &a) - side_length(&t, &b)).abs() < 0.001);
         }
+    }
+
+    #[test]
+    fn a_shift_hangs_straight_from_the_underarm() {
+        let body = mannequin();
+        let corners = |v: Value| {
+            let t = compile(&spec(v), &body, None).unwrap().template;
+            let front = t.panels.iter().find(|p| p.id == "bodice-front").unwrap();
+            let poly = front.polygon.as_ref().unwrap();
+            // Each named edge starts at the point of the same index.
+            let at = |e: &str| poly.points[poly.edges.iter().position(|x| x == e).unwrap()];
+            let dart = at("bust-dart-right-a").y - at("side-right-2").y;
+            (at("side-right"), at("waist-right"), dart.abs())
+        };
+        let (underarm, waist, dart) = corners(json!({"silhouette": "shift"}));
+        // Its side seam does not spread out below the underarm (to the hip, the skirt's job).
+        assert!(waist.x <= underarm.x + 1e-9, "{underarm} {waist}");
+        // A third of a fitted bodice's bust dart.
+        let (_, _, fitted) = corners(json!({}));
+        assert!((dart - 0.3 * fitted).abs() < 1e-6, "{dart} {fitted}");
     }
 
     #[test]
