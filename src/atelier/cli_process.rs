@@ -113,6 +113,41 @@ pub(super) fn transcript(history: &Value) -> String {
     out
 }
 
+/// The conversation for a CLI that caches what it was sent before (Claude Code): the tool list
+/// as one text, then each message as a text of its own, in order. Sent as one block each, the
+/// blocks of the last request come again unchanged at the start of the next, so the CLI's
+/// prompt cache keeps them: one block that grows would never match. The system message is
+/// left out: it goes as the CLI's own system prompt.
+pub(super) fn transcript_blocks(history: &Value) -> (String, Vec<(String, Vec<Value>)>) {
+    let mut tools = String::new();
+    if let Some(list) = history["tools"].as_array() {
+        let only_tools = json!({"tools": list});
+        tools = transcript(&only_tools)
+            .trim_end_matches("CONVERSATION\n")
+            .trim_end()
+            .to_owned();
+    }
+    let mut blocks = Vec::new();
+    for m in history["messages"].as_array().into_iter().flatten() {
+        if m["role"] == "system" {
+            continue;
+        }
+        let one = json!({"messages": [m]});
+        let text = transcript(&one)
+            .trim_start_matches("CONVERSATION\n")
+            .to_owned();
+        let images: Vec<Value> = m["content"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|p| p["type"] == "image_url")
+            .cloned()
+            .collect();
+        blocks.push((text, images));
+    }
+    (tools, blocks)
+}
+
 /// A JSON schema's type in a few words: string, number, a|b|c, array of number, object.
 fn type_of(spec: &Value) -> String {
     if let Some(options) = spec["enum"].as_array() {
