@@ -32,6 +32,7 @@ pub mod fbx_export;
 pub mod fbx_import;
 pub mod fitting;
 pub mod garment;
+pub mod garment_spec;
 pub mod gltf_avatar;
 pub mod gltf_export;
 #[cfg(feature = "desktop")]
