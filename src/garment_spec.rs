@@ -659,6 +659,11 @@ struct Block {
     strapless_top: (f64, f64),
     /// Cut from a knit: a strapless hem closes a tenth under the body, not a centimetre.
     close_knit: bool,
+    /// How much longer the front is than the back for the bust (taken out by a side dart).
+    bust_length: f64,
+    /// How much longer than the shoulder line's drop to the waist a bodice hung from the
+    /// shoulders is cut, front and back.
+    shoulder_length: f64,
 }
 
 /// Builds `spec` for `body`. `vertices`, the avatar's as posed, start sleeves clear of its
@@ -811,6 +816,14 @@ pub fn compile(
             )
         },
         close_knit: knit,
+        // A quarter of the bust's prominence over the waist, 1.5 to 4.5 cm: on the 161 cm and
+        // 175 cm avatars a front no longer than the back rode 6–8 cm up over the bust.
+        bust_length: (0.25 * (body.bust - body.waist)).clamp(0.015, 0.045),
+        // On the 161 cm and 175 cm avatars a bodice hung from the shoulders sat 2 cm above the
+        // shoulder line (the neck's slope) and lost about 2.5 cm more going round the body: its
+        // waist rode 4.5–5.5 cm above the body's, a top's hem as much. With 6 cm it falls within
+        // about 2 cm of it.
+        shoulder_length: 0.06 * s,
     };
     if block.waist_y < block.underarm + 0.06 {
         return Err("This avatar's waist is too close to its underarm for a bodice".into());
@@ -1181,6 +1194,15 @@ fn bodice_pieces(
                 DVec2::new(0., hem)
             }
         };
+        // Hung from the shoulders, a bodice sits higher than its shoulder line and goes round
+        // the body: it needs that much more length to reach the waist, front and back alike.
+        let shoulders = matches!(
+            spec.straps,
+            Straps::Sleeveless | Straps::WideStraps | Straps::ShortSleeves | Straps::LongSleeves
+        );
+        if shoulders {
+            lengthen_top(&mut right, b.shoulder_length);
+        }
         let side = if front { "front" } else { "back" };
         let bottom_y = centre_end.y;
         if front && bodice == Bodice::Crossed {
@@ -1196,6 +1218,12 @@ fn bodice_pieces(
             )?;
             continue;
         }
+        // The front goes over the bust: it needs more length than the back, which a dart in the
+        // side seam takes out again there (a ruched or crossed front has length to spare).
+        let bust_darts = front
+            && matches!(bodice, Bodice::Plain | Bodice::Darts | Bodice::Gathered)
+            && spec.straps != Straps::Strapless
+            && bust_dart(&mut right, b.bust_x, b.bust_length);
         let mut outline = symmetric(right, centre_end);
         if front && ruched {
             stretch(&mut outline, side_top.y, bottom_y.min(b.waist_y), ruching);
@@ -1208,6 +1236,22 @@ fn bodice_pieces(
         );
         if front && spec.neckline == Neckline::Cowl {
             piece.grain = 45.;
+        }
+        if bust_darts {
+            d.sews.push(Sew {
+                id: "bust-dart-right".into(),
+                a: vec![(piece.id.clone(), "bust-dart-right-a".into())],
+                b: vec![(piece.id.clone(), "bust-dart-right-b".into())],
+                reverse_b: true,
+                ease: false,
+            });
+            d.sews.push(Sew {
+                id: "bust-dart-left".into(),
+                a: vec![(piece.id.clone(), "bust-dart-left-b".into())],
+                b: vec![(piece.id.clone(), "bust-dart-left-a".into())],
+                reverse_b: true,
+                ease: false,
+            });
         }
         if darts {
             d.sews.push(Sew {
@@ -1239,7 +1283,25 @@ fn bodice_pieces(
             d.sew_same(edge, front, "bodice-back", edge, false);
         }
         for (edge, more) in [("side-right", "hip-right"), ("side-left", "hip-left")] {
-            d.sew_same(edge, front, "bodice-back", edge, ruched);
+            // Below a bust dart the side goes on as a second segment, both sewn to the back's.
+            let second = format!("{edge}-2");
+            if d.piece(front).has(&second) {
+                let r = |e: &str| (front.clone(), e.to_owned());
+                let a = if edge == "side-right" {
+                    vec![r(edge), r(&second)]
+                } else {
+                    vec![r(&second), r(edge)]
+                };
+                d.sew(
+                    edge,
+                    a,
+                    vec![("bodice-back".into(), edge.into())],
+                    false,
+                    false,
+                );
+            } else {
+                d.sew_same(edge, front, "bodice-back", edge, ruched);
+            }
             d.sew_same(more, front, "bodice-back", more, false);
         }
     }
@@ -1284,6 +1346,61 @@ fn bodice_pieces(
     });
     d.built.extend(built);
     Ok(())
+}
+
+/// Moves everything of a right half above its side seam up by `extra`, the side seam taking
+/// the length: the bodice is that much longer from shoulder to waist.
+fn lengthen_top(right: &mut [Seg], extra: f64) {
+    let Some(i) = right.iter().position(|s| s.name == "side-right") else {
+        return;
+    };
+    for seg in right[..=i].iter_mut() {
+        seg.at.y -= extra;
+        if let Some(bend) = seg.bend.as_mut() {
+            bend[0].y -= extra;
+            bend[1].y -= extra;
+        }
+    }
+}
+
+/// Lengthens the front's right half for the bust: everything above a point just under the
+/// underarm moves up by `extra`, and a dart cut into the side seam there, pointing at the bust,
+/// takes that length out again, so the side seam still matches the back's. False (and nothing
+/// changed) where the side is curved or too short for it.
+fn bust_dart(right: &mut Vec<Seg>, bust_x: f64, extra: f64) -> bool {
+    let Some(i) = right.iter().position(|s| s.name == "side-right") else {
+        return false;
+    };
+    let Some(w) = right.get(i + 1).map(|s| s.at) else {
+        return false;
+    };
+    let u = right[i].at;
+    if right[i].bend.is_some() || w.y - u.y < 0.06 || extra <= 0. {
+        return false;
+    }
+    let y = u.y + (0.3 * (w.y - u.y)).min(0.03);
+    let x = u.x + (w.x - u.x) * (y - u.y) / (w.y - u.y);
+    for seg in right[..=i].iter_mut() {
+        seg.at.y -= extra;
+        if let Some(bend) = seg.bend.as_mut() {
+            bend[0].y -= extra;
+            bend[1].y -= extra;
+        }
+    }
+    let apex = DVec2::new((bust_x + 0.03).min(x - 0.05), y - extra / 2.);
+    right.splice(
+        i + 1..i + 1,
+        [
+            seg(x, y - extra, "bust-dart-right-a"),
+            Seg {
+                at: apex,
+                name: "bust-dart-right-b".into(),
+                bend: None,
+            },
+            seg(x, y, "side-right-2"),
+        ],
+    );
+    true
 }
 
 /// Two fronts crossing: each from its own shoulder (or strap) down its own side, across the

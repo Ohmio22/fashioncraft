@@ -81,18 +81,17 @@ pub fn pattern_checks(template: &GarmentTemplate, body_cm: Option<[f64; 6]>) -> 
             Some((polygon.points[i], polygon.points[(i + 1) % n]))
         };
         let has_armhole = polygon.edges.iter().any(|e| e.contains("armhole"));
+        // A side seam split by a dart ("side-right" and "side-right-2") counts whole.
+        let mut sides: Vec<(&str, f64)> = Vec::new();
         for e in &polygon.edges {
             let Some((a, b)) = ends(e) else { continue };
             let length = crate::authoring::edge_length(polygon, e).unwrap_or(a.distance(b));
-            if has_armhole && e.contains("side") && length < 0.08 * scale {
-                out.push(format!(
-                    "Pattern: the side seam {}.{e} is only {:.1} cm, so the armhole runs almost to \
-                     the waist; a bodice's side seam is usually {:.0}–{:.0} cm",
-                    panel.id,
-                    length * 100.,
-                    15. * scale,
-                    22. * scale
-                ));
+            if e.contains("side") {
+                let key = e.strip_suffix("-2").unwrap_or(e);
+                match sides.iter_mut().find(|(k, _)| *k == key) {
+                    Some((_, total)) => *total += length,
+                    None => sides.push((key, length)),
+                }
             }
             if e.contains("armhole") {
                 let depth = (a.y - b.y).abs();
@@ -107,6 +106,18 @@ pub fn pattern_checks(template: &GarmentTemplate, body_cm: Option<[f64; 6]>) -> 
                         24. * scale
                     ));
                 }
+            }
+        }
+        for (e, length) in sides {
+            if has_armhole && length < 0.08 * scale {
+                out.push(format!(
+                    "Pattern: the side seam {}.{e} is only {:.1} cm, so the armhole runs almost to \
+                     the waist; a bodice's side seam is usually {:.0}–{:.0} cm",
+                    panel.id,
+                    length * 100.,
+                    15. * scale,
+                    22. * scale
+                ));
             }
         }
         // The neckline's drop: from its highest end (the neck point at the shoulder, or where a
