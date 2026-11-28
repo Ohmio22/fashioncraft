@@ -742,8 +742,9 @@ struct Block {
     /// shoulders is cut, front and back.
     shoulder_length: f64,
     /// Under narrow straps (spaghetti, halter): where the side seam starts, just above the
-    /// bust, below the shoulder line.
+    /// bust, and where the front's straps leave its edge, below the shoulder line.
     strap_side: f64,
+    strap_root: f64,
 }
 
 /// Builds `spec` for `body`. `vertices`, the avatar's as posed, start sleeves clear of its
@@ -907,9 +908,12 @@ pub fn compile(
         // A sleeveless armhole's depth put the side seam of a strappy bodice 4 cm under the bust
         // on the 161 cm avatar: the side seam ran only through the narrower ribcage at the
         // bust's width and stood out in fins under the arms, and the edge from the straps down to
-        // it left the side of the bust bare. The side now starts 2 cm over the bust; the back's
-        // straps are as much shorter, so the waist stays where it falls.
+        // it left the side of the bust bare. The side now starts 2 cm over the bust and the
+        // straps leave the front 6 cm over it (the side dart lifts the front's edge by
+        // `bust_length` more); a strap and its bodice are as long together as before, so the
+        // waist stays where it falls.
         strap_side: (body.shoulder_y - body.bust_y - 0.02 * s).min(0.04 + armhole),
+        strap_root: (body.shoulder_y - body.bust_y - 0.06 * s).min(armhole - 0.005),
     };
     if block.waist_y < block.underarm + 0.06 {
         return Err("This avatar's waist is too close to its underarm for a bodice".into());
@@ -1066,6 +1070,11 @@ fn top_right(spec: &GarmentSpec, b: &Block, front: bool) -> Result<(Vec<Seg>, DV
                 // Raised into an arc, the extra length a slash-and-spread puts at the centre
                 // front: the edge between its ends is longer than the body under it and falls
                 // forward in a fold.
+                // Between narrow straps it rises half again the depth its folds should fall: from
+                // the straps' roots over the bust, an arc only as high as that stood up against
+                // the upper chest like a collar (the roots wrap round it), and one this high
+                // folds forward over them and hangs about that far.
+                let d = if style == 1 { 1.5 * d } else { d };
                 let m = DVec2::new(0., end.y - d);
                 vec![curved(
                     m,
@@ -1149,7 +1158,7 @@ fn top_right(spec: &GarmentSpec, b: &Block, front: bool) -> Result<(Vec<Seg>, DV
                         } else {
                             0.
                         },
-                    b.underarm - 0.045,
+                    b.strap_root.max(slope + 0.04),
                 )
             } else {
                 (if halter { top } else { top - 0.01 }, b.strap_side)
