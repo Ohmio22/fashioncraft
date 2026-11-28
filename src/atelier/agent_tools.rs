@@ -18,6 +18,11 @@ fn centimetres(v: f64) -> f64 {
     (v * 1000.).round() / 10.
 }
 
+/// simulate without seconds runs at most this long, stopping sooner once the cloth is at rest.
+const SETTLE_CAP_SECONDS: f64 = 30.;
+/// …but not before this: a drape starts at rest before it falls.
+const SETTLE_MIN_SECONDS: f64 = 3.;
+
 impl Atelier {
     /// Starts tool `name`. Most finish at once; a simulation or a screenshot finishes over
     /// later frames (the `Err` is what it waits for).
@@ -99,10 +104,11 @@ impl Atelier {
             "set_fabric" => self.agent_fabric(args),
             "set_color" => self.agent_color(args),
             "simulate" => {
+                let settle = args.get("until_settled").and_then(Value::as_bool) != Some(false);
                 let seconds = args
                     .get("seconds")
                     .and_then(Value::as_f64)
-                    .unwrap_or(5.)
+                    .unwrap_or(if settle { SETTLE_CAP_SECONDS } else { 5. })
                     .clamp(0.5, 60.);
                 if !self.playing {
                     self.invoke_command(commands::CommandId::ToggleSimulation, ctx);
@@ -120,6 +126,8 @@ impl Atelier {
                     return Err(Pending::Simulate {
                         until: Instant::now() + Duration::from_secs_f64(seconds),
                         seconds,
+                        settle,
+                        started: Instant::now(),
                     });
                 }
             }
@@ -161,13 +169,24 @@ impl Atelier {
     ) -> Option<ToolResult> {
         match pending {
             Pending::Base(base) => self.continue_base_tool(ctx, base),
-            Pending::Simulate { until, seconds } => {
-                if Instant::now() < *until && self.playing {
+            Pending::Simulate {
+                until,
+                seconds,
+                settle,
+                started,
+            } => {
+                // With settle, it stops once the cloth has come to rest, after a first few
+                // seconds (a drape starts still before it falls).
+                let rested = *settle
+                    && started.elapsed() >= Duration::from_secs_f64(SETTLE_MIN_SECONDS)
+                    && self.cloth_at_rest();
+                if Instant::now() < *until && self.playing && !rested {
                     return None;
                 }
                 if self.playing {
                     self.invoke_command(commands::CommandId::ToggleSimulation, ctx);
                 }
+                let ran = started.elapsed().as_secs_f64();
                 let summary = self.scene_summary();
                 let problem = self.simulation_problem();
                 // Every seam's figures would make each simulation long: the count and the open
@@ -180,15 +199,27 @@ impl Atelier {
                         |s| json!({"id": s["id"], "a": s["a"], "b": s["b"], "gap_mm": s["gap_mm"]}),
                     )
                     .collect();
+                // The check comes with it: simulate, then check_garment, was two calls each time.
+                let check = (problem.is_none())
+                    .then(|| fashioncraft::agent_check::brief(&self.garment_check()));
+                let ok = check.as_ref().is_some_and(|c| c["ok"] == json!(true));
                 let mut result = ToolResult::json(&json!({
-                    "simulated_seconds_of_wall_clock": seconds,
+                    "simulated_seconds_of_wall_clock": (ran * 10.).round() / 10.,
+                    "stopped": if rested { "at rest" } else { "after the seconds given" },
                     "problem": problem,
                     "garment": summary["garment"],
                     "seams": {"total": seams.len(), "closed": seams.len() - open.len(), "open": open},
                     "warnings": self.simulate_warnings(&summary),
+                    "check": check,
                     "status": self.status,
-                    "next": "check_garment",
+                    "next": if ok {
+                        "The check is ok: nothing to fix"
+                    } else {
+                        "Fix what check lists, then simulate again; check_garment with details \
+                         true gives every number, with view a picture"
+                    },
                 }));
+                let _ = seconds;
                 // A paused simulation is a failure the agent must deal with first.
                 result.is_error = problem.is_some();
                 Some(result)
@@ -342,6 +373,22 @@ impl Atelier {
             "points": a.board.point_selections(),
             "seam": a.selection.seam,
         })
+    }
+
+    /// Whether the cloth has come to rest, as check_garment judges it: its points slower than
+    /// [`agent_check::SETTLED_RMS_SPEED`] on average and [`agent_check::SETTLED_MAX_SPEED`] at
+    /// most.
+    fn cloth_at_rest(&self) -> bool {
+        let v = &self.scene.state.v;
+        if v.is_empty() {
+            return false;
+        }
+        let (sum, max) = v.iter().fold((0., 0f64), |(sum, max), v| {
+            let s2 = v.length_squared();
+            (sum + s2, max.max(s2))
+        });
+        (sum / v.len() as f64).sqrt() < fashioncraft::agent_check::SETTLED_RMS_SPEED
+            && max.sqrt() < fashioncraft::agent_check::SETTLED_MAX_SPEED
     }
 
     pub(super) fn scene_summary(&mut self) -> Value {

@@ -588,11 +588,16 @@ pub fn tools() -> Vec<Tool> {
         ),
         tool(
             "simulate",
-            "Run the cloth simulation for some seconds of wall-clock time, so the garment drapes \
-             on the avatar, then pause it. Reports each seam's gap and what still looks wrong.",
+            "Run the cloth simulation so the garment drapes on the avatar, then pause it: until \
+             the cloth comes to rest (seconds at most, 30 by default), or with until_settled \
+             false for exactly seconds. Reports each seam's gap and check_garment's short \
+             check, so no check_garment call is needed after it.",
             object(
-                json!({"seconds": {"type": "number", "minimum": 0.5, "maximum": 60}}),
-                &["seconds"],
+                json!({
+                    "seconds": {"type": "number", "minimum": 0.5, "maximum": 60, "description": "Wall-clock seconds at most (exactly, with until_settled false)."},
+                    "until_settled": {"type": "boolean", "description": "Stop once the cloth is at rest (default true)."}
+                }),
+                &[],
             ),
             true,
         ),

@@ -72,7 +72,7 @@ the shirt's sleeve-right sits on the avatar's left arm (set_sleeve's side is the
 longer or shorter move_points on the hem's end points of every body piece, the same amount; \
 pocket, collar, placket add_detail; buttons add_buttons; a sleeve set_sleeve; another garment \
 draft_garment (mode add); the same garment redrafted with other measurements draft_garment \
-mode replace (it replaces the garment: say so); how it fits simulate, then check_garment; a \
+mode replace (it replaces the garment: say so); how it fits simulate (its check comes with it); a \
 picture screenshot; sizes grading; saving and exporting save_project, export_garment.
 
 Small requests
@@ -105,10 +105,12 @@ simulation_settings, camera, render_settings, avatar_maker, pose_joints, measure
 points_of_measure, measure. Your tool list holds the common tools; more_tools lists the others \
 and gives their inputs, and use_tool runs one. guide(topic) gives pattern-making basics and how FashionCraft does \
 each thing.
-4. Simulate after changing the pattern, fabric, avatar or placement (5 to 15 s), then always call \
-check_garment: it lists open seams, strained cloth, tight spots, cloth inside the body and a drape \
-still moving, each with where it is. Fix what it reports, simulate and check again until it says \
-ok or you can explain what is left. If simulate or check_garment says the simulation is \
+4. Simulate after changing the pattern, fabric, avatar or placement: simulate runs until the \
+cloth comes to rest (30 s at most; give no seconds) and its answer carries check_garment's \
+check: open seams, strained cloth, tight spots, cloth inside the body and a drape still moving, \
+each with where it is. Call check_garment itself only for every number (details) or a picture \
+(view). Fix what the check reports and simulate again until it says ok or you can explain what \
+is left. If simulate or check_garment says the simulation is \
 paused because cloth starts inside other cloth or the body, deal with that first: undo the \
 change that caused it, move that piece clear or reset the arrangement, then simulate again. \
 Another garment the person asks for (a shirt to go with \

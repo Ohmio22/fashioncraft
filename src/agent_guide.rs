@@ -13,8 +13,9 @@ pub const TOPICS: &[(&str, &str, &str)] = &[
          create_piece, place_piece and sew.\n\
          3. Change shapes with the exact tools (set_segment_length, bend_segment, add_dart, \
          add_pleats, add_detail…) rather than moving raw points; use edit for anything else.\n\
-         4. simulate for 5–10 s, then check_garment. Fix what it reports (open seams, strain, \
-         cloth inside the body), simulate again and check again until it says ok.\n\
+         4. simulate (it runs until the cloth rests and its answer carries the check). Fix \
+         what the check reports (open seams, strain, cloth inside the body) and simulate \
+         again until it says ok.\n\
          5. At the end, one picture to verify the result (camera with a view and screenshot \
          true); not after every step: the numbers say most of it.\n\
          Every change is on Edit › Undo; tell the person what you changed.",
@@ -108,9 +109,11 @@ pub const TOPICS: &[(&str, &str, &str)] = &[
     (
         "simulation",
         "Simulating and judging a drape",
-        "simulate runs the cloth for wall-clock seconds and pauses. A first drape needs 5–10 \
-         s; a garment that started far from the body or a heavy fabric needs more. Judge only \
-         a settled drape: check_garment says whether it still moves. If seams stay open, the \
+        "simulate runs the cloth until it comes to rest (30 s at most, or the seconds given) \
+         and pauses, with check_garment's short check in its answer; until_settled false \
+         runs exactly the seconds given. A first drape settles in 5–15 s; a garment that \
+         started far from the body or a heavy fabric takes longer. Judge only a settled \
+         drape: the check says whether it still moves. If seams stay open, the \
          pieces may be too far apart, sewn reversed (twisted), or of unequal length. Cloth \
          inside the body usually means a piece started through it: place_piece or \
          transform_piece in 3D, then simulate again. simulation_settings changes quality \
@@ -273,6 +276,7 @@ mod tests {
                             "dy_cm",
                             "bulge_cm",
                             "hem_2",
+                            "until_settled",
                         ]
                         .contains(&word);
                     assert!(known, "topic {name} names '{word}', which is no tool");

@@ -340,7 +340,7 @@ goes away.
 
 | Tool | What it does |
 |---|---|
-| `simulate` | Runs the simulation for 0.5 to 60 seconds, then reports every seam's gap and the warnings. |
+| `simulate` | Runs the simulation until the cloth comes to rest (its points slower than 1 cm/s on average and 5 cm/s at most, as `check_garment` judges it; not before 3 s), at most `seconds` (30 by default), then reports the open seams, the warnings and `check_garment`'s short check, so no separate check is needed. `until_settled: false` runs exactly `seconds`. |
 | `render` | A photoreal path-traced picture of the 3D view, saved to `Documents/FashionCraft/<name>.png`. Uses the GPU. |
 | `save_project` | Saves the project to `Documents/FashionCraft/<name>.json`. |
 | `export_garment` | Exports the garment to `Documents/FashionCraft/<name>.obj` or `.glb`. |
@@ -388,7 +388,7 @@ the command accepts it. Four commands are not offered, each with its reason (`ed
 
 | Tool | What it does |
 |---|---|
-| `check_garment` | After simulating: a short list of problems, each with where it is (piece, area, nearest segment, height): open seams with their gaps, strained cloth, tight spots pressing on the body, cloth inside the body, and a drape that has not settled; with `view`, a picture from that view. The shared prompt tells agents to call it every time they simulate. It answers ok, the problems and the counts; `details: true` adds every number. A sleeve cap eased into its armhole on purpose is not a problem. |
+| `check_garment` | After simulating: a short list of problems, each with where it is (piece, area, nearest segment, height): open seams with their gaps, strained cloth, tight spots pressing on the body, cloth inside the body, and a drape that has not settled; with `view`, a picture from that view. simulate already returns its short check; call it for every number (`details: true`) or a picture. It answers ok, the problems and the counts; `details: true` adds every number. A sleeve cap eased into its armhole on purpose is not a problem. |
 | `guide` | Short notes on pattern making and sewing (grain, ease, seam allowance, notches, darts, set-in sleeves…) and how FashionCraft does each. |
 | `project_notes` | Adds or removes one of the notes kept with the project (who it is for, sizes, fabrics, the workshop's rules); they go to the model at the start of every conversation and show in the Assistant's new chat. |
 

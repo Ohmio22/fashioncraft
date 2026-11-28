@@ -70,8 +70,14 @@ pub(super) fn wait_for(state: &AtomicU8, answer: &mpsc::Receiver<ToolResult>) ->
 
 /// A call the window started and finishes over later frames.
 pub(super) enum Pending {
-    /// The simulation runs until `until`, then pauses.
-    Simulate { until: Instant, seconds: f64 },
+    /// The simulation runs until `until`, then pauses; with `settle`, sooner once the cloth has
+    /// come to rest (a few seconds after `started` at the earliest).
+    Simulate {
+        until: Instant,
+        seconds: f64,
+        settle: bool,
+        started: Instant,
+    },
     /// A screenshot was asked for; it arrives as an input event.
     Screenshot { asked: Instant, whole_window: bool },
     /// The photoreal render refines until `until`, then its image is saved to `path`.
