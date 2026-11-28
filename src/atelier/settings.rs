@@ -74,6 +74,9 @@ pub(super) struct Preferences {
     pub(super) home_at_startup: bool,
     /// Projects opened or saved last, newest first (File › Open recent, the Home screen).
     pub(super) recent_projects: Vec<std::path::PathBuf>,
+    /// Whether the simulation pauses itself, and stops redrawing, once the cloth has come to
+    /// rest; it carries on at the next change.
+    pub(super) sleep_at_rest: bool,
 }
 
 /// AI agents and the Assistant panel. API keys are not kept here: they go to the system's
@@ -192,6 +195,7 @@ impl Default for Preferences {
             ai: Default::default(),
             home_at_startup: true,
             recent_projects: Vec::new(),
+            sleep_at_rest: true,
         }
     }
 }

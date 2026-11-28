@@ -2596,6 +2596,13 @@ fn spanish(text: &str) -> Option<&'static str> {
             "Una hoja blanca con piezas tintadas en vez del tablero gris con piezas blancas"
         }
         "Full-speed falls" => "Caídas a toda velocidad",
+        "Pause at rest" => "Pausar en reposo",
+        "Once the cloth has stayed still for half a second, the simulation pauses and stops redrawing, sparing the computer; it carries on by itself at the next change (an edit, a grab, a pose, a setting)" => {
+            "Cuando la tela lleva medio segundo quieta, la simulación se pausa y deja de redibujar, para no cansar al ordenador; sigue sola al siguiente cambio (una edición, un tirón, una pose, un ajuste)"
+        }
+        "At rest · the simulation carries on at the next change" => {
+            "En reposo · la simulación sigue al siguiente cambio"
+        }
         "Let cloth fall as fast as gravity takes it: a step is split into up to 16 shorter ones while cloth moves fast. Off, it splits into up to 4, enough for sewing and draping, and falling cloth is held to about 0.8 m/s. Settled cloth is unaffected" => {
             "Deja que la tela caiga tan deprisa como la lleva la gravedad: un paso se divide en hasta 16 más cortos mientras la tela se mueve deprisa. Desactivado, se divide en hasta 4, suficiente para coser y drapear, y la tela que cae se frena a unos 0,8 m/s. La tela asentada no cambia"
         }

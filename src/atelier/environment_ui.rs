@@ -123,6 +123,15 @@ impl Atelier {
                 CAPPED_MAX_SUBSTEPS
             };
         }
+        prop_row(ui, i18n::tr(ui_lang, "Pause at rest"), |ui| {
+            ui.checkbox(&mut self.prefs.sleep_at_rest, "")
+                .on_hover_text(i18n::tr(
+                    ui_lang,
+                    "Once the cloth has stayed still for half a second, the simulation pauses \
+                     and stops redrawing, sparing the computer; it carries on by itself at the \
+                     next change (an edit, a grab, a pose, a setting)",
+                ));
+        });
         group_title(ui, i18n::tr(ui_lang, "Environment"));
         let feet = self
             .scene
