@@ -279,6 +279,9 @@ pub struct Body {
     /// The torso's girth by height, (y, girth), every 2 cm from the hip to below the
     /// shoulders.
     pub torso: Vec<(f64, f64)>,
+    /// How far the torso reaches in front and behind (z) between waist and shoulders, arms
+    /// left out: a bodice starts just clear of it.
+    pub torso_z: [f64; 2],
 }
 
 impl Body {
@@ -302,6 +305,17 @@ impl Body {
             .map(|v| v.y)
             .fold(f64::INFINITY, f64::min);
         let xy = |p: DVec3| DVec2::new(p.x.abs(), p.y);
+        let (top, arm_x) = (
+            l.y.max(r.y) + 0.09,
+            (l.x.abs().min(r.x.abs()) - 0.02).max(0.05),
+        );
+        let torso_z = surface
+            .vertices
+            .iter()
+            .filter(|v| v.y > waist_y && v.y < top && v.x.abs() < arm_x)
+            .fold([f64::NEG_INFINITY, f64::INFINITY], |[f, b], v| {
+                [f.max(v.z), b.min(v.z)]
+            });
         let mut torso = Vec::new();
         let mut y = hip_y;
         while y < l.y.max(r.y) - 0.04 {
@@ -329,6 +343,7 @@ impl Body {
             ],
             arms: [[l, joint("joint-l-elbow")?], [r, joint("joint-r-elbow")?]],
             torso,
+            torso_z,
         })
     }
 
@@ -409,6 +424,23 @@ const FRONT_Z: f64 = 0.38;
 const BACK_Z: f64 = -0.15;
 /// How far apart overlapping layers start.
 const LAYER_GAP: f64 = 0.012;
+/// How far in front of and behind the torso a bodice starts.
+const BODICE_CLEARANCE: f64 = 0.03;
+
+/// Where the bodice's front and back start (z): just clear of the torso, so straps sewn at
+/// the shoulder are long enough to reach over it as they close (from FRONT_Z and BACK_Z the
+/// straps of a small body met beside the arms), and never further out than those.
+fn bodice_z(body: &Body) -> (f64, f64) {
+    let [front, back] = body.torso_z;
+    if front.is_finite() && back.is_finite() {
+        (
+            (front + BODICE_CLEARANCE).min(FRONT_Z),
+            (back - BODICE_CLEARANCE).max(BACK_Z),
+        )
+    } else {
+        (FRONT_Z, BACK_Z)
+    }
+}
 
 /// One segment of an outline: from `at` to the next segment's `at`, straight or a cubic
 /// curve with `bend`'s two control points.
@@ -1054,6 +1086,7 @@ fn bodice_pieces(
     hem_y: Option<f64>,
 ) -> Result<(), String> {
     let origin = |z: f64| DVec3::new(0., body.shoulder_y, z);
+    let (front_z, back_z) = bodice_z(body);
     let ruched = matches!(bodice, Bodice::Ruched | Bodice::Crossed) && ruching > 1.;
     for front in [true, false] {
         let (mut right, underarm) = top_right(spec, b, front)?;
@@ -1166,7 +1199,7 @@ fn bodice_pieces(
             &format!("bodice-{side}"),
             &format!("bodice {side}"),
             outline,
-            origin(if front { FRONT_Z } else { BACK_Z }),
+            origin(if front { front_z } else { back_z }),
         );
         if front && spec.neckline == Neckline::Cowl {
             piece.grain = 45.;
@@ -1326,19 +1359,20 @@ fn crossed_fronts(
     let first = over[0].at;
     let under = mirror_path(&over, first);
     let origin = |z: f64| DVec3::new(0., body.shoulder_y, z);
+    let (front_z, _) = bodice_z(body);
     // Over: the wearer's left front (pattern right), a layer out.
     let mut a = Piece::new(
         "bodice-front-right",
         "bodice front right (over)",
         over,
-        origin(FRONT_Z + LAYER_GAP),
+        origin(front_z + LAYER_GAP),
     );
     a.layer = 1;
     let bpiece = Piece::new(
         "bodice-front-left",
         "bodice front left (under)",
         under,
-        origin(FRONT_Z),
+        origin(front_z),
     );
     if spec.neckline == Neckline::Cowl {
         d.notes.push(
