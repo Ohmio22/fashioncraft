@@ -282,6 +282,9 @@ pub struct Body {
     /// How far the torso reaches in front and behind (z) from below the hip to the
     /// shoulders, arms left out: a bodice (a top's down to the hip) starts just clear of it.
     pub torso_z: [f64; 2],
+    /// The body's reach in front and behind by height, [band's bottom y, front z, back z],
+    /// every 5 cm from the floor up (arms left out), for a skirt to start clear of the legs.
+    pub profile: Vec<[f64; 3]>,
 }
 
 impl Body {
@@ -324,6 +327,22 @@ impl Body {
             }
             y += 0.02;
         }
+        let mut profile = Vec::new();
+        let mut y = floor_y;
+        while y < top {
+            let reach = if y > hip_y { arm_x } else { 0.35 };
+            let [f, k] = surface
+                .vertices
+                .iter()
+                .filter(|v| v.y >= y && v.y < y + 0.05 && v.x.abs() < reach)
+                .fold([f64::NEG_INFINITY, f64::INFINITY], |[f, k], v| {
+                    [f.max(v.z), k.min(v.z)]
+                });
+            if f.is_finite() {
+                profile.push([y, f, k]);
+            }
+            y += 0.05;
+        }
         Ok(Self {
             height: m.height_m,
             floor_y,
@@ -344,6 +363,7 @@ impl Body {
             arms: [[l, joint("joint-l-elbow")?], [r, joint("joint-r-elbow")?]],
             torso,
             torso_z,
+            profile,
         })
     }
 
@@ -358,6 +378,15 @@ impl Body {
             .map(|l| (l.id, l.position_m))
             .collect();
         Self::measure(&surface, &joints)
+    }
+
+    /// How far the body reaches in front and behind between heights `lo` and `hi`.
+    fn z_extent(&self, lo: f64, hi: f64) -> Option<[f64; 2]> {
+        self.profile
+            .iter()
+            .filter(|[y, ..]| *y + 0.05 > lo && *y < hi)
+            .map(|[_, f, k]| [*f, *k])
+            .reduce(|[f, k], [g, l]| [f.max(g), k.min(l)])
     }
 
     /// The torso's girth at height `y`, from the table (the bust where it has none).
@@ -1742,14 +1771,25 @@ fn skirt_pieces(
     } else {
         (outline(first, first, false), outline(first, first, false))
     };
+    // Where the skirt starts (z): with a bodice that starts close to the torso, close too but
+    // clear of the legs (and the feet, for a long skirt), or it swung from the waist seam for
+    // long after; otherwise where draft_garment's dress starts.
+    let (bodice_front, bodice_back) = bodice_z(body, spec);
+    let (front_z, back_z) = match body.z_extent(hem, body.waist_y) {
+        Some([f, k]) if spec.kind == Kind::Dress && bodice_front < FRONT_Z => (
+            (f + BODICE_CLEARANCE).max(bodice_front).min(FRONT_Z),
+            (k - BODICE_CLEARANCE).min(bodice_back).max(BACK_Z),
+        ),
+        _ => (FRONT_Z, BACK_Z),
+    };
     let origin = |z: f64| DVec3::new(0., top_y, z);
     let mut fronts = vec![Piece::new(
         "skirt-front",
         "skirt front",
         front,
-        origin(FRONT_Z),
+        origin(front_z),
     )];
-    let mut backs = vec![Piece::new("skirt-back", "skirt back", back, origin(BACK_Z))];
+    let mut backs = vec![Piece::new("skirt-back", "skirt back", back, origin(back_z))];
 
     // A slit: a seam left open from the hem up.
     if let Some(slit) = spec.slit {
@@ -1906,10 +1946,10 @@ fn skirt_pieces(
         for (side, z, above) in [
             (
                 "front",
-                FRONT_Z + LAYER_GAP * (k + 1) as f64,
+                front_z + LAYER_GAP * (k + 1) as f64,
                 &mut above_front,
             ),
-            ("back", BACK_Z - LAYER_GAP * (k + 1) as f64, &mut above_back),
+            ("back", back_z - LAYER_GAP * (k + 1) as f64, &mut above_back),
         ] {
             let piece = Piece::new(
                 &id(side),
