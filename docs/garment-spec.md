@@ -82,7 +82,10 @@ length; a skirt is the skirt alone, its waist a little under the body's so it st
   slit's height; at the front, the back or over a leg the skirt piece is cut there and sewn above
   the slit only.
 - **Placement.** Fronts start flat 38 cm in front of the body's axis, backs 15 cm behind it (clear
-  of the mannequin's toes and heels), outer layers 1.2 cm further out, a skirt a centimetre below
+  of the mannequin's toes and heels); a bodice with spaghetti or halter straps starts 3 cm clear of
+  the torso instead, measured from the avatar, so the strap pair reaches over the shoulder as it
+  closes (from further out, a 161 cm avatar's straps met beside her arms); outer layers 1.2 cm
+  further out, a skirt a centimetre below
   its bodice and the two sides of a cut half a centimetre apart, so nothing starts touching; the
   seams pull them together when the simulation runs. The seams are twice as stiff as a new seam
   (the shoulders four times): the whole garment hangs from them at once, and at the default a few
@@ -99,35 +102,35 @@ is at rest (the check's thresholds) or 10 simulated seconds (`--seconds`), and c
 `check_garment` does. It writes `report.md`, `report.json`, each pattern as an SVG and each
 drape as an OBJ to `output/spec-bench`.
 
-On 2026-11-27 (1.75 m mannequin, GPU, at most 20 simulated seconds) all 23 were simulated and
-came to rest, 19 passed the check, and 277 of 278 seams closed. Wall time was 8–51 s a garment,
-16.6 s median, with other builds running.
+On 2026-11-28 (1.75 m mannequin, GPU, at most 25 simulated seconds) all 23 were simulated, 22
+came to rest, 18 passed the check, and 277 of 278 seams closed. Wall time was 6–71 s a garment,
+13.5 s median.
 
 | Spec | Seams closed | Widest gap, mm | At rest, s | Strain spots | Wall, s | Check |
 |---|---|---|---|---|---|---|
-| dress-default | 14/14 | 2.9 | 5.0 | 2 | 15.2 | ok |
-| sheath-square-midi | 14/14 | 2.3 | 3.75 | 1 | 10.5 | ok |
-| slip-v-midi | 10/10 | 2.4 | 4.75 | 0 | 13.2 | ok |
-| cowl-slip-knee | 10/10 | 2.4 | 6.0 | 0 | 16.6 | ok |
-| strapless-sweetheart-flare | 12/12 | 3.5 | 4.0 | 2 | 10.7 | ok |
-| halter-v-ankle | 14/14 | 2.2 | 6.75 | 0 | 20.6 | ok |
-| boat-shift | 7/8 | 6.6 | 7.0 | 0 | 31.6 | one side seam 7 mm open |
-| short-sleeve-a-line | 20/20 | 3.8 | 6.25 | 4 | 22.6 | 13 % strain under the arm |
-| long-sleeve-flare-ankle | 20/20 | 2.5 | 4.75 | 3 | 16.4 | 11 % strain under the arm (sleeves to the elbow) |
-| tiered-sundress | 22/22 | 3.4 | 5.75 | 0 | 17.0 | ok |
-| ruffle-hem-scoop | 18/18 | 3.3 | 5.5 | 1 | 16.4 | ok |
-| high-low-v | 14/14 | 2.5 | 6.75 | 0 | 21.1 | ok |
-| dirndl-sweetheart | 12/12 | 2.8 | 5.5 | 1 | 19.1 | ok |
-| wrap-dress | 16/16 | 5.3 | 7.0 | 5 | 22.4 | ok |
-| side-slit-gown | 14/14 | 2.4 | 4.75 | 0 | 16.2 | ok |
-| red-gown | 11/11 | 3.3 | 15.75 | 0 | 50.8 | ok |
-| top-cami | 6/6 | 2.4 | 4.5 | 1 | 16.3 | ok |
-| top-crop-ruched-bandeau | 2/2 | 0.5 | 4.75 | 2 | 14.8 | slides 9 cm down, 18 % strain at the hem |
-| top-tee | 12/12 | 2.5 | 4.25 | 3 | 22.4 | ok |
-| skirt-pencil-back-slit | 5/5 | 0.8 | 4.0 | 0 | 16.4 | ok |
-| skirt-a-line-midi | 4/4 | 1.3 | 3.5 | 0 | 16.7 | ok |
-| skirt-tiered-ankle | 12/12 | 3.9 | 6.25 | 1 | 23.2 | ok |
-| skirt-gathered-mini | 8/8 | 4.0 | 3.25 | 0 | 8.1 | ok |
+| dress-default | 14/14 | 2.9 | 5.0 | 2 | 12.6 | ok |
+| sheath-square-midi | 14/14 | 2.3 | 3.75 | 1 | 10.3 | ok |
+| slip-v-midi | 10/10 | 2.4 | 4.75 | 0 | 13.6 | ok |
+| cowl-slip-knee | 10/10 | 2.5 | no | 0 | 64.4 | still moving at 25 s (4 cm/s): its raised cowl starts close to the neck |
+| strapless-sweetheart-flare | 12/12 | 3.5 | 4.0 | 2 | 10.8 | ok |
+| halter-v-ankle | 14/14 | 2.3 | 4.5 | 0 | 13.2 | ok |
+| boat-shift | 7/8 | 6.6 | 7.0 | 0 | 18.9 | one side seam 7 mm open |
+| short-sleeve-a-line | 20/20 | 3.8 | 6.25 | 4 | 17.9 | 13 % strain under the arm |
+| long-sleeve-flare-ankle | 20/20 | 2.5 | 4.75 | 3 | 13.5 | 11 % strain under the arm (sleeves to the elbow) |
+| tiered-sundress | 22/22 | 3.3 | 8.0 | 0 | 19.8 | ok |
+| ruffle-hem-scoop | 18/18 | 3.3 | 5.5 | 1 | 13.9 | ok |
+| high-low-v | 14/14 | 2.5 | 6.75 | 0 | 20.2 | ok |
+| dirndl-sweetheart | 12/12 | 2.8 | 5.5 | 1 | 17.3 | ok |
+| wrap-dress | 16/16 | 5.3 | 7.0 | 5 | 21.4 | ok |
+| side-slit-gown | 14/14 | 2.3 | 5.0 | 0 | 13.1 | ok |
+| red-gown | 11/11 | 3.5 | 23.5 | 0 | 70.8 | ok |
+| top-cami | 6/6 | 2.2 | 2.5 | 0 | 5.9 | ok |
+| top-crop-ruched-bandeau | 2/2 | 0.5 | 4.75 | 2 | 10.8 | slides 9 cm down, 18 % strain at the hem |
+| top-tee | 12/12 | 2.5 | 4.25 | 3 | 12.1 | ok |
+| skirt-pencil-back-slit | 5/5 | 0.8 | 4.0 | 0 | 8.6 | ok |
+| skirt-a-line-midi | 4/4 | 1.3 | 3.5 | 0 | 7.9 | ok |
+| skirt-tiered-ankle | 12/12 | 3.9 | 6.25 | 1 | 17.0 | ok |
+| skirt-gathered-mini | 8/8 | 4.0 | 3.25 | 0 | 6.8 | ok |
 
 Strain spots count small spots too; the check fails only on spots over 1 % of a piece or past
 twice the limit. The first run of the same bench, before the fixes in this change, simulated 18
@@ -157,6 +160,22 @@ waits the cloth was still settling (13 cm/s on average); headless in release the
 to rest after 15.8 simulated seconds. The window's check, which also measures pressure on the
 body, still listed tight spots at the bust and the waist (4–8 kPa) and the skirt's waist stretched
 12–15 % by the floor-length skirt: the corrections a model would make next.
+
+### With a real model
+
+The same photo and request ("Make this dress for her.", then "Keep going — do what you think is
+best.") on Claude Code, in the photo-to-dress demo with the library's first avatar (161 cm):
+43 tool calls against 129, 8.4 min of model time against 18, 1.05 M input tokens against 4.58 M
+(33 % cached against 10 %), about $6.4 against $34.6. The model's first call was garment_spec
+with a spec close to the photo (floor length, cowl, spaghetti straps, ruched bodice, a 70 cm
+slit on the left, satin, red). That run found three faults, fixed since: the slit's field was
+misnamed once (`side`); a cowl's depth also lowered the back past this body's waist; and the
+spaghetti straps, sewn from too far out, closed beside the arms so the dress slid down (the model
+switched to wide straps). Still wrong at its end: the cowl stands up the neck instead of falling
+in folds, the waist seam sits under the bust, and in the window the cloth never quite settled.
+A request in words alone (a midi A-line dress, V neck, short sleeves) was one garment_spec call
+and 27 calls in all, $3.0; the model then raised the armholes 4 cm and eased the waist darts on
+that shorter body.
 
 ## Sources and provenance
 
