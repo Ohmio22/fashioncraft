@@ -14,6 +14,7 @@ mod gemini_cli;
 
 use super::agent_hub::{Job, QUEUED, wait_for};
 use super::assistant_keys::{self, Source};
+use super::vicu::{self, AssistantState};
 use super::*;
 use fashioncraft::agent::ToolResult;
 use fashioncraft::assistant::{Conversation, Event, Provider, Settings, Transport, describe_error};
@@ -668,18 +669,9 @@ fn unique_name(name: &str, taken: &dyn Fn(&str) -> bool) -> String {
         .unwrap_or_default()
 }
 
-/// What the Assistant is doing, for its button in the main toolbar.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum AssistantState {
-    Idle,
-    Working,
-    /// Waiting for the person: paused for a review, or asking to be let do something.
-    Waiting,
-}
-
-/// The main toolbar's Assistant button: a chat bubble and "Assistant" (the bubble alone when
-/// the window is narrow), marked while the window is open; closed, a dot says it is working
-/// (fuchsia) or waiting for an answer (amber).
+/// The main toolbar's Assistant button: Vicu and "Assistant" (Vicu alone when the window is
+/// narrow), marked while the window is open; closed, a dot on Vicu's corner says it is
+/// thinking or working (fuchsia) or waiting for an answer (amber).
 fn toolbar_button(
     ui: &mut egui::Ui,
     label: &str,
@@ -695,7 +687,7 @@ fn toolbar_button(
         ui.painter()
             .layout_no_wrap(label.to_owned(), font.clone(), visuals.text_color())
     });
-    let icon = 15.;
+    let icon = 18.;
     let width = match &galley {
         Some(g) => 8. + icon + 6. + g.size().x + 10.,
         None => 28.,
@@ -741,20 +733,11 @@ fn toolbar_button(
             ),
             egui::vec2(icon, icon),
         );
-        super::icons::glyph(painter, icon_rect, super::icons::Icon::Chat, ink, 1.4);
         if let Some(g) = galley {
             let at = egui::pos2(icon_rect.right() + 6., rect.center().y - g.size().y / 2.);
             painter.galley_with_override_text_color(at, g, ink);
         }
-        if !open && state != AssistantState::Idle {
-            let dot = if state == AssistantState::Working {
-                accent
-            } else {
-                visuals.warn_fg_color
-            };
-            let at = rect.right_top() + egui::vec2(-3., 4.);
-            painter.circle(at, 5., dot, egui::Stroke::new(2., visuals.panel_fill));
-        }
+        vicu::paint_toolbar_icon(ui, icon_rect, state, open, visuals.panel_fill);
     }
     response.on_hover_text(tip)
 }
@@ -1315,6 +1298,7 @@ impl Atelier {
             })
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 6.;
+                vicu::show(ui, 88., self.assistant_state()).on_hover_text("Vicu");
                 ui.label(
                     egui::RichText::new(tr("What shall we do?"))
                         .size(22.)
@@ -2412,25 +2396,17 @@ impl Atelier {
         self.assistant_log(line);
     }
 
-    /// The header under the window's title: a dot (green ready, fuchsia working, amber
-    /// waiting), who answers, the model (a menu while idle), then the usage ring with this
+    /// The header under the window's title: Vicu with its state ring (see `vicu.rs`), who
+    /// answers, the model (a menu while idle), then the usage ring with this
     /// conversation's tokens, and copy, settings and new chat while idle.
     fn assistant_header(&mut self, ui: &mut egui::Ui, settings: &Settings, busy: bool) {
         let lang = self.prefs.language;
         let tr = |text| i18n::tr(lang, text);
         let state = self.assistant_state();
         let visuals = ui.visuals().clone();
-        let accent = super::workspace::accent(&visuals);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 8.;
-            let colour = match state {
-                AssistantState::Working => accent,
-                AssistantState::Waiting => visuals.warn_fg_color,
-                AssistantState::Idle if settings.missing().is_some() => visuals.warn_fg_color,
-                AssistantState::Idle => Color32::from_rgb(0x57, 0xab, 0x5a),
-            };
-            let (dot, _) = ui.allocate_exact_size(egui::vec2(7., 7.), egui::Sense::hover());
-            ui.painter().circle_filled(dot.center(), 3.5, colour);
+            vicu::show(ui, 22., state).on_hover_text("Vicu");
             ui.label(
                 egui::RichText::new(settings.provider.short_label())
                     .strong()
@@ -2668,15 +2644,17 @@ impl Atelier {
         response.on_hover_text(hover);
     }
 
-    /// What the Assistant is doing now.
+    /// What the Assistant is doing now: thinking while the model answers, working while a
+    /// step runs in the project.
     pub(super) fn assistant_state(&self) -> AssistantState {
-        if self.assistant_waiting() {
-            AssistantState::Waiting
-        } else if self.assistant_busy() {
-            AssistantState::Working
-        } else {
-            AssistantState::Idle
-        }
+        AssistantState::from_activity(
+            self.assistant_waiting(),
+            self.assistant_busy(),
+            matches!(
+                self.assistant.entries.last(),
+                Some(Entry::Tool { outcome: None, .. })
+            ),
+        )
     }
 
     /// The Assistant waits for the person: paused for a review, or a step asks first.
@@ -2743,6 +2721,7 @@ impl Atelier {
         let state = self.assistant_state();
         let tip = match (open, state) {
             (true, _) => "Close the Assistant",
+            (false, AssistantState::Thinking) => "Open the Assistant; it is thinking",
             (false, AssistantState::Working) => "Open the Assistant; it is working",
             (false, AssistantState::Waiting) => "Open the Assistant; it is waiting for your answer",
             (false, AssistantState::Idle) => "Open the Assistant",
@@ -3208,7 +3187,8 @@ impl Atelier {
                     )
                 })
                 .unwrap_or(entries.len());
-            self.assistant_answer(ui, i, &entries[i..end], busy && end == entries.len());
+            let last = end == entries.len();
+            self.assistant_answer(ui, i, &entries[i..end], busy && last, last);
             i = end;
         }
         restore
@@ -3253,16 +3233,25 @@ impl Atelier {
         clicked
     }
 
-    /// One answer: `key` tells its folded steps apart; `running` while its turn goes on.
-    fn assistant_answer(&self, ui: &mut egui::Ui, key: usize, answer: &[Entry], running: bool) {
+    /// One answer under Vicu's name: `key` tells its folded steps apart; `running` while its
+    /// turn goes on; `latest` for the conversation's last answer, the only one whose Vicu shows
+    /// what the Assistant is doing.
+    fn assistant_answer(
+        &self,
+        ui: &mut egui::Ui,
+        key: usize,
+        answer: &[Entry],
+        running: bool,
+        latest: bool,
+    ) {
         let lang = self.prefs.language;
         let accent = super::workspace::accent(ui.visuals());
-        ui.label(
-            egui::RichText::new(i18n::tr(lang, "Assistant"))
-                .size(11.)
-                .strong()
-                .color(accent),
-        );
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.;
+            vicu::show(ui, 16., vicu::turn_state(latest, self.assistant_state()));
+            ui.label(egui::RichText::new("Vicu").size(11.).strong().color(accent))
+                .on_hover_text(i18n::tr(lang, "Assistant"));
+        });
         let tools: Vec<usize> = answer
             .iter()
             .enumerate()

@@ -191,6 +191,8 @@ mod trims_ui;
 mod ui_preview;
 #[path = "atelier/uv_editor_ui.rs"]
 mod uv_editor_ui;
+#[path = "atelier/vicu.rs"]
+mod vicu;
 #[path = "atelier/view_controls.rs"]
 mod view_controls;
 #[path = "atelier/window_tools.rs"]

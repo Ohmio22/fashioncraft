@@ -755,6 +755,7 @@ fn spanish(text: &str) -> Option<&'static str> {
         "Other…" => "Otro…",
         "Close the Assistant" => "Cerrar el asistente",
         "Open the Assistant" => "Abrir el asistente",
+        "Open the Assistant; it is thinking" => "Abrir el asistente; está pensando",
         "Open the Assistant; it is working" => "Abrir el asistente; está trabajando",
         "Open the Assistant; it is waiting for your answer" => {
             "Abrir el asistente; espera tu respuesta"
