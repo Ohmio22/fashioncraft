@@ -741,6 +741,9 @@ struct Block {
     /// How much longer than the shoulder line's drop to the waist a bodice hung from the
     /// shoulders is cut, front and back.
     shoulder_length: f64,
+    /// Under narrow straps (spaghetti, halter): where the side seam starts, just above the
+    /// bust, below the shoulder line.
+    strap_side: f64,
 }
 
 /// Builds `spec` for `body`. `vertices`, the avatar's as posed, start sleeves clear of its
@@ -901,6 +904,12 @@ pub fn compile(
         // waist rode 4.5–5.5 cm above the body's, a top's hem as much. With 6 cm it falls within
         // about 2 cm of it.
         shoulder_length: 0.06 * s,
+        // A sleeveless armhole's depth put the side seam of a strappy bodice 4 cm under the bust
+        // on the 161 cm avatar: the side seam ran only through the narrower ribcage at the
+        // bust's width and stood out in fins under the arms, and the edge from the straps down to
+        // it left the side of the bust bare. The side now starts 2 cm over the bust; the back's
+        // straps are as much shorter, so the waist stays where it falls.
+        strap_side: (body.shoulder_y - body.bust_y - 0.02 * s).min(0.04 + armhole),
     };
     if block.waist_y < block.underarm + 0.06 {
         return Err("This avatar's waist is too close to its underarm for a bodice".into());
@@ -1143,7 +1152,7 @@ fn top_right(spec: &GarmentSpec, b: &Block, front: bool) -> Result<(Vec<Seg>, DV
                     b.underarm - 0.045,
                 )
             } else {
-                (if halter { top } else { top - 0.01 }, b.underarm)
+                (if halter { top } else { top - 0.01 }, b.strap_side)
             };
             let inner = DVec2::new(root - width / 2., root_y);
             path.extend(neckline(inner, defaults, 1, kind));
@@ -1156,6 +1165,7 @@ fn top_right(spec: &GarmentSpec, b: &Block, front: bool) -> Result<(Vec<Seg>, DV
             path.push(seg(top + width / 2., slope, "strap-right-outer"));
             // Under the arm, from the strap to the side: not an armhole a sleeve could take.
             path.push(seg(root + width / 2., root_y, "underarm-right"));
+            return Ok((path, DVec2::new(b.chest, b.strap_side)));
         }
         Straps::Strapless => {
             // Above the bust and closer than it, so it stays up; the side curves out over
