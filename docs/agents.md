@@ -400,7 +400,7 @@ the command accepts it. Four commands are not offered, each with its reason (`ed
 
 | Tool | What it does |
 |---|---|
-| `check_garment` | After simulating: a short list of problems, each with where it is (piece, area, nearest segment, height): open seams with their gaps, strained cloth, tight spots pressing on the body, cloth inside the body, and a drape that has not settled; with `view`, a picture from that view. simulate already returns its short check; call it for every number (`details: true`) or a picture. It answers ok, the problems and the counts; `details: true` adds every number. A sleeve cap eased into its armhole on purpose is not a problem. |
+| `check_garment` | After simulating: a short list of problems, each with where it is (piece, area, nearest segment, height): open seams with their gaps, strained cloth, tight spots pressing on the body, cloth inside the body, a bust left bare over a low top edge (the cloth should reach 5 cm or more over the bust points), a bodice's side seam standing off the body in a fin, and a drape that has not settled; with `view`, a picture from that view. simulate already returns its short check; call it for every number (`details: true`) or a picture. It answers ok, the problems and the counts; `details: true` adds every number. A sleeve cap eased into its armhole on purpose is not a problem. |
 | `guide` | Short notes on pattern making and sewing (grain, ease, seam allowance, notches, darts, set-in sleeves…) and how FashionCraft does each. |
 | `project_notes` | Adds or removes one of the notes kept with the project (who it is for, sizes, fabrics, the workshop's rules); they go to the model at the start of every conversation and show in the Assistant's new chat. |
 
