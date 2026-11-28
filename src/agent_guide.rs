@@ -169,7 +169,15 @@ pub const TOPICS: &[(&str, &str, &str)] = &[
          Halter or cut-in shoulders: narrow the shoulders toward the neck on both pieces at \
          once (move_points pieces [front, back], points [4], dx_cm -5; then points [9], dx_cm \
          5), and scoop the armholes (bend_segment front armhole-right and armhole-left, \
-         bulge_cm -2). A lower back: move_points back points [1, 2] dy_cm 8.\n\
+         bulge_cm -2). At most 5 cm a side: narrower straps hang the dress from two \
+         points, peak and open; scoop the armholes more instead. A lower back: move_points \
+         back points [1, 2] dy_cm 8.\n\
+         Sweetheart neckline (front): widen the neck first if wanted (move_points pieces \
+         [front, back] points [0] dx_cm -3, then points [3] dx_cm 3), lower its centre \
+         (move_points front [1, 2] dy_cm 8), add_point on front neck-bottom (the new point is \
+         2) and move it down for the V (move_points front [2] dy_cm 3), then round the two \
+         sides up (bend_segment front neck-left and neck-right, bulge_cm 1-2: more makes \
+         points), then look at a picture.\n\
          High-low hem: add_point on front hem and on back hem (the middle; the new point is \
          7 and the halves are hem and hem_2), then move_points front [7] dy_cm -20 (shorter \
          in front) and back [7] dy_cm 8 (longer behind), and round the front with bend_segment \
