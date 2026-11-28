@@ -47,6 +47,10 @@ length; a skirt is the skirt alone, its waist a little under the body's so it st
   quarter, and the rest by a waist dart in each quarter, front at the bust point, back halfway to
   the side. The darts are cut into the
   waist line and sewn shut, so the bodice's waist is exactly as long as the skirt's.
+  A shift has no waist darts: it hangs straight from the underarm, its waist as wide as its bust,
+  and the skirt (or a top's hem) widens to the hip below; its bust dart is a third of a fitted
+  bodice's, since its ease leaves room over the bust (cut out to the hip from the underarm and
+  with a full dart, its side seams stood out in fins under the arms).
 - **Necklines.** Each half is one cubic curve from the centre to the neck point (or a strap's
   root); `square` has a corner. A `cowl` is the front's neckline raised into an arc above its
   ends, so the edge between the straps is longer than the body under it and falls forward; the
@@ -110,42 +114,43 @@ is at rest (the check's thresholds) or 10 simulated seconds (`--seconds`), and c
 drape as an OBJ to `output/spec-bench`.
 
 On 2026-11-28 (1.75 m mannequin, GPU, at most 25 simulated seconds) all 23 were simulated, 22
-came to rest, 19 passed the check, and all 308 seams closed. Wall time was 6–69 s a garment,
-12.1 s median.
+came to rest, 21 passed the check, and all 310 seams closed. Wall time was 6–76 s a garment,
+11.7 s median.
 
 | Spec | Seams closed | Widest gap, mm | At rest, s | Strain spots | Wall, s | Check |
 |---|---|---|---|---|---|---|
-| dress-default | 16/16 | 3.1 | 6.75 | 0 | 19.7 | ok |
-| sheath-square-midi | 16/16 | 2.4 | 4.0 | 0 | 11.3 | ok |
-| slip-v-midi | 12/12 | 2.5 | 5.0 | 0 | 11.6 | ok |
-| cowl-slip-knee | 12/12 | 2.5 | 22.25 | 0 | 48.0 | ok |
+| dress-default | 16/16 | 3.1 | 6.75 | 0 | 17.0 | ok |
+| sheath-square-midi | 16/16 | 2.4 | 4.0 | 0 | 10.6 | ok |
+| slip-v-midi | 12/12 | 2.5 | 5.0 | 0 | 11.7 | ok |
+| cowl-slip-knee | 12/12 | 2.5 | 22.25 | 0 | 48.4 | ok |
 | strapless-sweetheart-flare | 12/12 | 3.5 | 4.0 | 2 | 8.0 | ok |
-| halter-v-ankle | 16/16 | 2.4 | 3.25 | 0 | 7.4 | ok |
-| boat-shift | 10/10 | 5.5 | 3.5 | 0 | 7.0 | fins of 3.1–3.3 cm at the bust dart under the arms |
-| short-sleeve-a-line | 22/22 | 3.8 | 6.0 | 2 | 14.8 | ok |
-| long-sleeve-flare-ankle | 22/22 | 3.3 | 5.25 | 1 | 13.8 | ok (sleeves to the elbow) |
-| tiered-sundress | 24/24 | 3.2 | 5.75 | 0 | 12.1 | ok |
-| ruffle-hem-scoop | 20/20 | 3.3 | 6.0 | 0 | 14.6 | ok |
-| high-low-v | 16/16 | 2.6 | 5.75 | 0 | 13.7 | ok |
-| dirndl-sweetheart | 14/14 | 2.9 | 8.75 | 0 | 21.3 | ok |
-| wrap-dress | 16/16 | 3.9 | no | 2 | 69.3 | still moving at 25 s (4 cm/s) |
-| side-slit-gown | 16/16 | 2.6 | 5.0 | 0 | 12.1 | ok |
-| red-gown | 11/11 | 3.8 | 3.5 | 1 | 8.5 | ok |
-| top-cami | 8/8 | 1.6 | 4.0 | 0 | 8.0 | ok |
-| top-crop-ruched-bandeau | 2/2 | 0.5 | 4.75 | 2 | 9.2 | slides down: 18 % strain at the hem, the bust covered 4 cm |
-| top-tee | 14/14 | 2.9 | 6.25 | 3 | 13.5 | 17 % strain at a side, fins of 2.7–3.2 cm under the arms |
+| halter-v-ankle | 16/16 | 2.4 | 3.25 | 0 | 7.3 | ok |
+| boat-shift | 12/12 | 4.3 | 3.75 | 0 | 7.6 | ok |
+| short-sleeve-a-line | 22/22 | 3.8 | 6.0 | 2 | 14.7 | ok |
+| long-sleeve-flare-ankle | 22/22 | 3.3 | 5.25 | 1 | 13.7 | ok (sleeves to the elbow) |
+| tiered-sundress | 24/24 | 3.2 | 5.75 | 0 | 12.8 | ok |
+| ruffle-hem-scoop | 20/20 | 3.3 | 6.0 | 0 | 15.0 | ok |
+| high-low-v | 16/16 | 2.6 | 5.75 | 0 | 13.9 | ok |
+| dirndl-sweetheart | 14/14 | 2.9 | 8.75 | 0 | 28.9 | ok |
+| wrap-dress | 16/16 | 3.9 | no | 2 | 76.0 | still moving at 25 s (4 cm/s) |
+| side-slit-gown | 16/16 | 2.6 | 5.0 | 0 | 12.3 | ok |
+| red-gown | 11/11 | 3.8 | 3.5 | 1 | 8.8 | ok |
+| top-cami | 8/8 | 1.6 | 4.0 | 0 | 8.1 | ok |
+| top-crop-ruched-bandeau | 2/2 | 0.5 | 4.75 | 2 | 9.3 | slides down: 18 % strain at the hem, the bust covered 4 cm |
+| top-tee | 14/14 | 3.0 | 4.5 | 3 | 10.3 | ok |
 | skirt-pencil-back-slit | 5/5 | 0.8 | 4.0 | 0 | 7.2 | ok |
-| skirt-a-line-midi | 4/4 | 1.3 | 3.5 | 0 | 6.7 | ok |
-| skirt-tiered-ankle | 12/12 | 3.9 | 6.25 | 1 | 14.3 | ok |
+| skirt-a-line-midi | 4/4 | 1.3 | 3.5 | 0 | 6.9 | ok |
+| skirt-tiered-ankle | 12/12 | 3.9 | 6.25 | 1 | 14.6 | ok |
 | skirt-gathered-mini | 8/8 | 4.0 | 3.25 | 0 | 5.8 | ok |
 
 Strain spots count small spots too; the check fails only on spots over 1 % of a piece or past
 twice the limit. The check also says when the bust shows (the cloth reaches less than 5 cm over
 the bust points beside them) and when a bodice's side seam stands off the body in a fin (2 cm
-further than the cloth on both sides of it); `report.json` gives both measures per spec. Those
-two are new in this run: boat-shift passed before them, and the fins it and top-tee show are the
-same fault the strappy bodices had, not yet fixed where the bodice has shoulders. The first run
-of the bench, before any of these fixes, simulated 18 of 23 and passed 4.
+further than the cloth on both sides of it); `report.json` gives both measures per spec. When
+they came in, boat-shift and top-tee showed 3 cm fins under the arms: a shift's bodice spread out
+to the hip from the underarm, and its full bust dart folded out at the side seam (see the bodice
+block); both pass since. The first run of the bench, before any of these fixes, simulated 18 of
+23 and passed 4.
 
 ## End to end: the red gown
 
