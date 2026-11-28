@@ -101,6 +101,52 @@ impl Atelier {
                     })
                     .map(ToolResult::text)
             }
+            "garment_spec" => {
+                let mut fields = args.as_object().cloned().unwrap_or_default();
+                let mode = fields.remove("mode");
+                match serde_json::from_value::<fashioncraft::garment_spec::GarmentSpec>(
+                    Value::Object(fields),
+                ) {
+                    Err(e) => Err(format!("The garment spec: {e}")),
+                    Ok(spec) => {
+                        // Worn over what is there unless replacing is asked for.
+                        let add = mode.as_ref().and_then(Value::as_str) != Some("replace")
+                            && !self.project.template.panels.is_empty();
+                        let clear_before = self.blocker().is_none();
+                        let built = self.agent_spec(&spec, add).and_then(|text| {
+                            if add {
+                                self.guard_change(clear_before, true)?;
+                            } else {
+                                self.agent_spread_board();
+                            }
+                            Ok(text)
+                        });
+                        match built {
+                            Err(e) => Err(e),
+                            Ok(text) => {
+                                // Simulated until it settles, the check with it.
+                                if !self.playing {
+                                    self.invoke_command(commands::CommandId::ToggleSimulation, ctx);
+                                }
+                                if self.playing {
+                                    return Err(Pending::Simulate {
+                                        until: Instant::now()
+                                            + Duration::from_secs_f64(SETTLE_CAP_SECONDS),
+                                        seconds: SETTLE_CAP_SECONDS,
+                                        settle: true,
+                                        started: Instant::now(),
+                                        built: Some(text),
+                                    });
+                                }
+                                Ok(ToolResult::text(format!(
+                                    "{text}. The simulation did not start: {}",
+                                    self.status
+                                )))
+                            }
+                        }
+                    }
+                }
+            }
             "set_fabric" => self.agent_fabric(args),
             "set_color" => self.agent_color(args),
             "simulate" => {
@@ -128,6 +174,7 @@ impl Atelier {
                         seconds,
                         settle,
                         started: Instant::now(),
+                        built: None,
                     });
                 }
             }
@@ -174,6 +221,7 @@ impl Atelier {
                 seconds,
                 settle,
                 started,
+                built,
             } => {
                 // With settle, it stops once the cloth has come to rest, after a first few
                 // seconds (a drape starts still before it falls).
@@ -203,7 +251,7 @@ impl Atelier {
                 let check = (problem.is_none())
                     .then(|| fashioncraft::agent_check::brief(&self.garment_check()));
                 let ok = check.as_ref().is_some_and(|c| c["ok"] == json!(true));
-                let mut result = ToolResult::json(&json!({
+                let mut answer = json!({
                     "simulated_seconds_of_wall_clock": (ran * 10.).round() / 10.,
                     "stopped": if rested { "at rest" } else { "after the seconds given" },
                     "problem": problem,
@@ -218,7 +266,19 @@ impl Atelier {
                         "Fix what check lists, then simulate again; check_garment with details \
                          true gives every number, with view a picture"
                     },
-                }));
+                });
+                if let Some(text) = built.take() {
+                    // What was built comes first; then look at it before correcting.
+                    answer["built"] = json!(text);
+                    answer["next"] = json!(if ok {
+                        "Built and checked. Take a screenshot to compare it with what was asked; \
+                         correct only what differs, two or three changes at most"
+                    } else {
+                        "Built. Fix what check lists, or take a screenshot to compare it with \
+                         what was asked; two or three corrections at most, then simulate"
+                    });
+                }
+                let mut result = ToolResult::json(&answer);
                 let _ = seconds;
                 // A paused simulation is a failure the agent must deal with first.
                 result.is_error = problem.is_some();

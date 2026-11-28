@@ -1064,6 +1064,53 @@ impl Atelier {
     }
 }
 
+impl Atelier {
+    /// garment_spec: the garment `spec` describes, drafted for this avatar, sewn and placed
+    /// around it, instead of the pieces there or (`add`) worn over them. Says what was built.
+    pub(super) fn agent_spec(
+        &mut self,
+        spec: &fashioncraft::garment_spec::GarmentSpec,
+        add: bool,
+    ) -> Result<String, String> {
+        use fashioncraft::garment_spec;
+        let measured = measure(&self.project.avatar_path)?;
+        let body = garment_spec::Body::measure(&measured.body, &measured.joints)?;
+        // Sleeves start clear of the arms as the avatar stands now.
+        let vertices =
+            (!self.project.avatar_removed).then(|| self.scene.collider.surface.vertices.clone());
+        let built = garment_spec::compile(spec, &body, vertices.as_deref())?;
+        let mut text = built.summary;
+        if !built.notes.is_empty() {
+            text.push_str(&format!(". Notes: {}", built.notes.join("; ")));
+        }
+        if add {
+            let word = match spec.kind {
+                garment_spec::Kind::Dress => "dress",
+                garment_spec::Kind::Top => "top",
+                garment_spec::Kind::Skirt => "skirt",
+            };
+            let done = self.wear_over(built.template, word)?;
+            return Ok(format!("{text}. {done}"));
+        }
+        let mut project =
+            FittingProject::basic(GarmentKind::Tshirt, 2, self.project.avatar_path.clone());
+        project.template = built.template;
+        project.avatar_pose = self.project.avatar_pose.clone();
+        project.scene_objects = self.project.scene_objects.clone();
+        if !self.load(project) {
+            return Err(self.status.clone());
+        }
+        if let Err(e) = fashioncraft::avatar::diagnostics::check_vbd_initialization(
+            self.scene.garment.clone(),
+            &self.scene.collider.surface,
+            &self.scene.state,
+        ) {
+            text.push_str(&format!(". Warning: it starts touching the body ({e})"));
+        }
+        Ok(text)
+    }
+}
+
 /// The avatar's own body measurements by name, centimetres, as the avatar editor lists them.
 pub(super) const BODY_FIELDS: [&str; 6] = ["height", "bust", "waist", "hip", "arm", "inseam"];
 

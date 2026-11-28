@@ -9,8 +9,9 @@ pub const TOPICS: &[(&str, &str, &str)] = &[
         "workflow",
         "The order that works: look, draft, edit, sew, simulate, check, fix",
         "1. scene_summary (and piece_detail before editing a piece).\n\
-         2. Start from draft_garment when the garment is one of its bases; otherwise \
-         create_piece, place_piece and sew.\n\
+         2. A garment from a photo or a description: garment_spec builds, sews and simulates \
+         it in one call. Otherwise start from draft_garment when the garment is one of its \
+         bases, or create_piece, place_piece and sew.\n\
          3. Change shapes with the exact tools (set_segment_length, bend_segment, add_dart, \
          add_pleats, add_detail…) rather than moving raw points; use edit for anything else.\n\
          4. simulate (it runs until the cloth rests and its answer carries the check). Fix \
@@ -161,7 +162,9 @@ pub const TOPICS: &[(&str, &str, &str)] = &[
     (
         "dress_recipes",
         "A dress from a photo: adapt the drafted base (halter, high-low hem, ruffle)",
-        "Start from draft_garment dress (a sleeveless A-line front and back: points 0-3 the \
+        "A dress garment_spec describes (necklines, straps, sleeves, ruching, crossed fronts, \
+         gathered, high-low, tiered or ruffled skirts, slits) is one garment_spec call. For \
+         anything else, start from draft_garment dress (a sleeveless A-line front and back: points 0-3 the \
          neckline, 4 and 9 the shoulder ends, 5 and 8 the underarms, 6 and 7 the hem's ends; \
          segments neck-left, neck-bottom, neck-right, shoulder-right/left, armhole-right/left, \
          side-right/left, hem). Simulate and show it early, then adapt it; never delete the \

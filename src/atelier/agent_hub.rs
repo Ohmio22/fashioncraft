@@ -77,6 +77,8 @@ pub(super) enum Pending {
         seconds: f64,
         settle: bool,
         started: Instant,
+        /// What garment_spec built before simulating it, said first in the answer.
+        built: Option<String>,
     },
     /// A screenshot was asked for; it arrives as an input event.
     Screenshot { asked: Instant, whole_window: bool },
