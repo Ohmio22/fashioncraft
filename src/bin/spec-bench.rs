@@ -202,6 +202,12 @@ fn drape(
     let count = |k: &str| report[k].as_array().map_or(0, Vec::len);
     Ok(json!({
         "vertices": scene.state.x.len(),
+        // Where the drape sits on the body: its top (straps on the shoulders?) and the
+        // bodice's waist seam against the avatar's measured waist.
+        "top_cm": (scene.state.x.iter().map(|p| p.y).fold(f64::NEG_INFINITY, f64::max) * 1000.).round() / 10.,
+        "waist_seam_cm": waist_seam(&scene.garment, &scene.state.x).map(|y| (y * 1000.).round() / 10.),
+        "body_waist_cm": (body.waist_y * 1000.).round() / 10.,
+        "fastest": fastest(&scene.garment, &scene.state.v),
         "simulated_s": (scene.state.time * 100.).round() / 100.,
         "at_rest_s": at_rest.map(|t| (t * 100.).round() / 100.),
         "wall_s": (wall * 10.).round() / 10.,
@@ -214,6 +220,44 @@ fn drape(
         "ok": report["ok"],
         "problems": report["problems"],
     }))
+}
+
+/// Mean height of the bodice fronts' waist segments, metres, if the garment has them.
+fn waist_seam(garment: &fashioncraft::garment::CompiledGarment, x: &[glam::DVec3]) -> Option<f64> {
+    let ys: Vec<f64> = garment
+        .panels
+        .iter()
+        .filter(|p| p.id.starts_with("bodice-front"))
+        .flat_map(|p| p.boundaries.iter())
+        .filter(|(name, _)| name.starts_with("waist") || name.starts_with("hem"))
+        .flat_map(|(_, vertices)| vertices.iter().map(|&v| x[v].y))
+        .collect();
+    (!ys.is_empty()).then(|| ys.iter().sum::<f64>() / ys.len() as f64)
+}
+
+/// The fastest-moving point at the end, as (piece, cm across, cm down, cm/s): what keeps a
+/// drape from resting.
+fn fastest(garment: &fashioncraft::garment::CompiledGarment, v: &[glam::DVec3]) -> Value {
+    let Some((i, speed)) = v
+        .iter()
+        .map(|x| x.length())
+        .enumerate()
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+    else {
+        return Value::Null;
+    };
+    let piece = garment
+        .panels
+        .iter()
+        .find(|p| p.vertices.contains(&i))
+        .map_or("", |p| p.id.as_str());
+    let uv = garment.mesh.uv[i];
+    json!([
+        piece,
+        (uv.x * 1000.).round() / 10.,
+        (uv.y * 1000.).round() / 10.,
+        (speed * 1000.).round() / 10.
+    ])
 }
 
 fn rest(v: &[glam::DVec3]) -> bool {
