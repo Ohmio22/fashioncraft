@@ -29,6 +29,27 @@ The icon is distributed under this repository's [MIT License](../../LICENSE).
 Earlier icons, kept for the record: `silk-moth-icon.png`, a silk moth on amber drawn entirely by
 `scripts/silk-moth-icon.py`, and `fashioncraft-icon.svg`, a dress on a hanger.
 
+## Vicu, the Assistant's mascot
+
+`vicu/` holds the vicuña of the FashionCraft icon cut out for the Assistant (`src/atelier/vicu.rs`
+draws it on a `#1f2023` tile with the icon's 22 % corners):
+
+- `vicu-corte-96.png`: a two-tone cut (paper `#efe9dc`, ink `#0b0b0c`, transparent background)
+  for 16–32 px, rasterised at 96 × 96 from `source/vicu-corte.svg` by
+  `source/scripts/rasterize_corte.py` (cairosvg), since the studio embeds no SVG renderer;
+- `vicu-grabado.png` (384 × 384): the icon's engraving in ink and paper with alpha, without the
+  fuchsia field, for the sizes between 32 and 64 px;
+- `vicu-cabeza.png`, `vicu-oreja-izq.png`, `vicu-oreja-der.png` (384 × 384): the same engraving
+  in three layers of one frame, from 64 px, so the ears turn on their pivots: left ear at
+  27.6 % × 48.8 %, right ear at 64.1 % × 39 % of the square.
+
+All are cut from `fashioncraft-icon.png` (the frame is x 124..944, y 5..825 of its 1024 px) by
+the scripts in `vicu/source/scripts/` (Python with numpy, OpenCV, Pillow and potrace):
+`unmix.py shares.npz` splits each pixel into ink, paper and field; `masks.py shares.npz m` makes
+the silhouette `m_sil.png`; `trace3.py shares.npz <dir> 124,5,820 <tag>` traces the cut SVG;
+`layers.py shares.npz <out>` writes the engraving and its layers. They are distributed under this
+repository's [MIT License](../../LICENSE), as the icon.
+
 ## ClothCraft icon (inherited)
 
 `clothcraft-icon.png` is the original generated ClothCraft ram icon, used by ClothCraft's README and native window; FashionCraft keeps the file for the record but no longer uses it. The ram and fleece refer to wool and textile craft. The PNG is 1254 × 1254 RGBA with transparent corners around a turquoise rounded tile. Native window icons are supplied through eframe; this does not embed a Windows Explorer icon resource or provide an installer.

@@ -68,7 +68,18 @@ Antigravity's usual reasoning effort and the steps after it `--effort medium`; a
 asks for low, as with the other CLIs.
 
 **Using it.** **Assistant** in the main toolbar opens and closes it (its window stays below the toolbar); while it is closed, a fuchsia
-dot on the button means it is working and an amber one that it waits for you. Type a request and
+dot on the button's vicuña means it is thinking or working and an amber one that it waits for you.
+
+**Vicu.** The Assistant's mascot, a vicuña on a dark tile, stands in the toolbar button, the
+window's header, the new chat (a large portrait) and over each answer, under the name Vicu. A ring
+round it tells what the Assistant is doing: none while idle; a thin fuchsia ring that breathes
+while it waits for the model (thinking; large, the far ear flicks now and then); a fuchsia stitch
+that runs round while a step or a simulation runs (working); a still amber ring, ears up, while it
+waits for you. Only the answer in progress shows it. With the system's reduce-motion setting
+(macOS Accessibility › Display, Windows "Show animations", GNOME animations;
+`FASHIONCRAFT_REDUCE_MOTION=1` or `=0` overrides it) the rings stand still and nothing redraws
+for them; idle and waiting never redraw. Drawing and animation: `src/atelier/vicu.rs`; artwork:
+`assets/branding/vicu/`. Type a request and
 press Enter; Shift+Enter starts a new line. The header shows who answers, the model (a menu of
 that provider's models), what the conversation has used, and copy, settings and new chat. Each
 answer folds the tools it ran into one line ("5 steps in the project · 3 min 20 s", the whole

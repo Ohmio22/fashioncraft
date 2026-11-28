@@ -1,5 +1,17 @@
 # Repository handoff
 
+## Vicu, the Assistant's mascot — 28 November 2026
+
+`src/atelier/vicu.rs` draws the Assistant's vicuña (artwork in `assets/branding/vicu/`, see its
+README section) in the toolbar button (it replaces the chat bubble; the fuchsia/amber dot sits on
+its corner while the window is closed), the window's header, the new chat and over each answer.
+`AssistantState` now tells **Thinking** (waiting for the model) from **Working** (a step or a
+simulation runs); rings, ear pivots, timings and the system's reduce-motion setting are in that
+module, with unit tests and a headless check that idle, waiting and reduced motion ask egui for
+no repaints. Limits: reduce motion is read from macOS and Windows every 2 s and from GNOME once a
+session (other Linux desktops: only `FASHIONCRAFT_REDUCE_MOTION`); the Windows call is not built
+or tried here; the ear meant by "the far ear" is the right one (behind the forehead).
+
 ## Simulation speed and settling — 22 November 2026
 
 Read [simulation-speed.md](simulation-speed.md). Steps split by default (`max_substeps` 16,
