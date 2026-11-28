@@ -179,7 +179,7 @@ that shorter body.
 
 ## Sources and provenance
 
-Clean room: no Marvelous Designer or CLO file, format or manual was opened. The open projects
+Clean room: no commercial garment software, nor its files, formats or manuals, was used. The open projects
 below were read for ideas; no code or data was copied from any of them.
 
 | Project | Licence | What was taken |
