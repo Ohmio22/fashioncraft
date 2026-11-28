@@ -426,18 +426,27 @@ const BACK_Z: f64 = -0.15;
 const LAYER_GAP: f64 = 0.012;
 /// How far in front of and behind the torso a bodice starts.
 const BODICE_CLEARANCE: f64 = 0.03;
+/// How far in front of the torso a cowl's front starts.
+const COWL_CLEARANCE: f64 = 0.08;
 
 /// Where the bodice's front and back start (z). Narrow straps start just clear of the torso,
 /// so the pair sewn at the shoulder is long enough to reach over it as it closes: from
 /// FRONT_Z and BACK_Z the straps of a 161 cm body met beside the arms and the dress slid
 /// down. Anything else starts there, as draft_garment's dress: a close bodice wraps round
 /// the body best from further out (a tight strapless top started close jammed open).
-fn bodice_z(body: &Body, straps: Straps) -> (f64, f64) {
+fn bodice_z(body: &Body, spec: &GarmentSpec) -> (f64, f64) {
     let [front, back] = body.torso_z;
-    let narrow = matches!(straps, Straps::Spaghetti | Straps::Halter);
+    let narrow = matches!(spec.straps, Straps::Spaghetti | Straps::Halter);
+    // A cowl's raised front starts further out, so its extra length falls forward rather than
+    // standing up against the chest.
+    let clearance = if spec.neckline == Neckline::Cowl {
+        COWL_CLEARANCE
+    } else {
+        BODICE_CLEARANCE
+    };
     if narrow && front.is_finite() && back.is_finite() {
         (
-            (front + BODICE_CLEARANCE).min(FRONT_Z),
+            (front + clearance).min(FRONT_Z),
             (back - BODICE_CLEARANCE).max(BACK_Z),
         )
     } else {
@@ -1104,7 +1113,7 @@ fn bodice_pieces(
     hem_y: Option<f64>,
 ) -> Result<(), String> {
     let origin = |z: f64| DVec3::new(0., body.shoulder_y, z);
-    let (front_z, back_z) = bodice_z(body, spec.straps);
+    let (front_z, back_z) = bodice_z(body, spec);
     let ruched = matches!(bodice, Bodice::Ruched | Bodice::Crossed) && ruching > 1.;
     for front in [true, false] {
         let (mut right, underarm) = top_right(spec, b, front)?;
@@ -1481,7 +1490,7 @@ fn crossed_fronts(
     let first = over[0].at;
     let under = mirror_path(&over, first);
     let origin = |z: f64| DVec3::new(0., body.shoulder_y, z);
-    let (front_z, _) = bodice_z(body, spec.straps);
+    let (front_z, _) = bodice_z(body, spec);
     // Over: the wearer's left front (pattern right), a layer out.
     let mut a = Piece::new(
         "bodice-front-right",
