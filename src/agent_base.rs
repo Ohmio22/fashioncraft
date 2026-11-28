@@ -876,7 +876,8 @@ pub fn answer_without_window(name: &str, args: &Value) -> Option<crate::agent::T
         }
         // The Assistant's window shows it as a checklist; the model only needs to hear it came.
         "plan" => Some(ToolResult::text(format!(
-            "Plan shown to the person: {} of {} done.",
+            "Plan shown to the person: {} of {} done. As each step finishes, call plan again \
+             with the new done: the card does not tick itself.",
             args.get("done").and_then(Value::as_u64).unwrap_or(0),
             args.get("steps")
                 .and_then(Value::as_array)

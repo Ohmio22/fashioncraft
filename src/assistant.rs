@@ -392,6 +392,13 @@ pub const UNSIMULATED_ROUNDS: usize = 15;
 /// person is told the job is getting long ([`Event::LongJob`]). There is no limit: they decide.
 pub const LONG_JOB_ROUNDS: usize = 30;
 pub const LONG_JOB_MINUTES: f64 = 15.;
+/// After this many rounds of tools without calling plan again, a plan not yet done gets
+/// [`PLAN_NOTE`].
+pub const PLAN_ROUNDS: usize = 8;
+/// What the model is told when its plan card has stood still a while.
+pub const PLAN_NOTE: &str = "(Note from FashionCraft: the plan the person sees still says {done} \
+     of {n} done. If steps have finished, call plan with the same steps and the new done.)";
+
 /// What the model is told when it has worked a while without simulating.
 pub const LONG_JOB_NOTE: &str = "(Note from FashionCraft: {n} steps without simulating. Put what \
      there is on the body now: simulate, check_garment and show the person; go on from what you \
@@ -743,6 +750,8 @@ impl Conversation {
         // How long the job is: rounds since the last simulation, the model's time, and when
         // the person was last told.
         let mut unsimulated = 0usize;
+        // The plan the person sees: its steps, how many are done, and the round it was shown.
+        let mut plan: Option<(usize, usize, usize)> = None;
         let mut model_seconds = 0f64;
         let mut told_at = (0usize, 0f64);
         loop {
@@ -892,6 +901,29 @@ impl Conversation {
                             .is_ok_and(|a| a["name"] == "simulate")
             });
             unsimulated = if simulated { 0 } else { unsimulated + 1 };
+            // A plan card that stands still while the work goes on: a reminder to tick it.
+            for (call, result) in &results {
+                if call.name == "plan"
+                    && !result.is_error
+                    && let Ok(arguments) = &call.arguments
+                {
+                    let steps = arguments["steps"].as_array().map_or(0, Vec::len);
+                    let done = arguments["done"].as_u64().unwrap_or(0) as usize;
+                    plan = Some((steps, done.min(steps), rounds));
+                }
+            }
+            if let Some((steps, done, shown)) = plan
+                && done < steps
+                && rounds >= shown + PLAN_ROUNDS
+                && let Some((_, last)) = results.last_mut()
+            {
+                last.content.push(Content::Text {
+                    text: PLAN_NOTE
+                        .replace("{done}", &done.to_string())
+                        .replace("{n}", &steps.to_string()),
+                });
+                plan = Some((steps, done, rounds));
+            }
             if unsimulated > 0
                 && unsimulated.is_multiple_of(UNSIMULATED_ROUNDS)
                 && let Some((_, last)) = results.last_mut()
@@ -2268,6 +2300,30 @@ picture the person attached",
             .unwrap()
             .clone();
         assert_eq!(last["role"], "tool");
+    }
+
+    #[test]
+    fn a_plan_left_unticked_is_recalled() {
+        let mut answers = vec![Ok(
+            json!({"choices": [{"message": {"role": "assistant", "content": null,
+            "tool_calls": [{"id": "p", "type": "function", "function": {"name": "plan",
+                "arguments": "{\"steps\":[\"a\",\"b\"],\"done\":0}"}}]}, "finish_reason": "tool_calls"}]}),
+        )];
+        answers.extend(job(Provider::OpenAi, PLAN_ROUNDS + 1, "Done."));
+        let mut transport = Canned::new(answers);
+        let mut conversation = Conversation::new(Provider::OpenAi);
+        let mut s = settings(Provider::OpenAi);
+        s.model = "test-model".into();
+        let (result, _, _) = run(&mut conversation, &s, &mut transport, "Make a dress");
+        assert!(result.is_ok(), "{result:?}");
+        let last = &transport.sent.last().unwrap().2["messages"];
+        let reminded = last
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|m| m["content"].to_string().contains("still says 0 of 2 done"))
+            .count();
+        assert_eq!(reminded, 1);
     }
 
     #[test]

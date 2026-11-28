@@ -74,7 +74,7 @@ that provider's models), what the conversation has used, and copy, settings and 
 answer folds the tools it ran into one line ("5 steps in the project · 3 min 20 s", the whole
 turn's time, the model's thinking included) that opens to each step with its result and
 screenshots, the details in words (pieces and fabrics by name, colours by name, "6 points" for an
-outline); a plan the model shows (the `plan` tool) and the check after
+outline); a plan the model shows (the `plan` tool, which it calls again as steps finish; after 8 steps without that, it is reminded) and the check after
 simulating (`check_garment`) show as cards. **Back to before this message**, under each of your
 messages, puts the project back as it was when you sent it (Undo brings the work back) and tells
 the model so with your next message. With pieces selected, the message box shows **This piece:
