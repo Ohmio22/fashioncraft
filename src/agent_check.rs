@@ -109,19 +109,17 @@ pub fn pattern_checks(template: &GarmentTemplate, body_cm: Option<[f64; 6]>) -> 
                 }
             }
         }
-        // The neckline's drop: from the top of the piece to the neckline's lowest point.
-        let top = polygon
-            .points
-            .iter()
-            .map(|p| p.y)
-            .fold(f64::INFINITY, f64::min);
-        let neck_low = polygon
+        // The neckline's drop: from its highest end (the neck point at the shoulder, or where a
+        // strap leaves it) to its lowest point.
+        let neck: Vec<f64> = polygon
             .edges
             .iter()
             .filter(|e| e.contains("neck"))
             .filter_map(|e| ends(e))
             .flat_map(|(a, b)| [a.y, b.y])
-            .fold(f64::NEG_INFINITY, f64::max);
+            .collect();
+        let top = neck.iter().copied().fold(f64::INFINITY, f64::min);
+        let neck_low = neck.iter().copied().fold(f64::NEG_INFINITY, f64::max);
         if neck_low.is_finite() && neck_low - top > 0.22 * scale {
             out.push(format!(
                 "Pattern: the neckline of {} drops {:.0} cm from the shoulder; a deep V is about \
