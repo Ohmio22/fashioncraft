@@ -896,7 +896,12 @@ fn top_right(spec: &GarmentSpec, b: &Block, front: bool) -> Result<(Vec<Seg>, DV
     // kind of top (shoulders, straps, strapless).
     let neckline = |end: DVec2, defaults: [f64; 3], style: usize, kind: Neckline| -> Vec<Seg> {
         let a = end.x;
-        let d = depth.unwrap_or(defaults[style]);
+        // The depth asked for is the front's; the back keeps its own. Either stays above the
+        // waist, whatever the body.
+        let asked = if front { depth } else { None };
+        let d = asked
+            .unwrap_or(defaults[style])
+            .min((b.waist_y - 0.05 - end.y).max(0.));
         match kind {
             Neckline::Round | Neckline::Scoop => {
                 let m = DVec2::new(0., end.y + d);
