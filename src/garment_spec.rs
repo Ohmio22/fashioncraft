@@ -171,12 +171,51 @@ pub enum SlitAt {
     FrontRight,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct Slit {
     pub position: SlitAt,
     /// From the hem up, cm.
     pub height_cm: f64,
+}
+
+/// What a slit takes, for the errors a model reads.
+const SLIT_FIELDS: &str = "a slit takes position (left or right: that side seam; front or \
+    back: the centre; front_left or front_right: over that leg, in front) and height_cm from the \
+    hem, e.g. {\"position\": \"front_left\", \"height_cm\": 70}";
+
+impl<'de> Deserialize<'de> for Slit {
+    /// Reads `side` as `position` (two real-model runs wrote it so), and says what a slit takes
+    /// when a field is unknown or missing: serde's own "unknown field `seam`" did not say it was
+    /// the slit's.
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::Error;
+        let mut map = serde_json::Map::<String, Value>::deserialize(deserializer)?;
+        if !map.contains_key("position")
+            && let Some(side) = map.remove("side")
+        {
+            map.insert("position".into(), side);
+        }
+        if let Some(other) = map
+            .keys()
+            .find(|k| !matches!(k.as_str(), "position" | "height_cm"))
+        {
+            return Err(D::Error::custom(format!(
+                "the slit has no field `{other}`: {SLIT_FIELDS}"
+            )));
+        }
+        let field = |name: &str| {
+            map.get(name)
+                .cloned()
+                .ok_or_else(|| D::Error::custom(format!("the slit lacks {name}: {SLIT_FIELDS}")))
+        };
+        Ok(Self {
+            position: serde_json::from_value(field("position")?).map_err(|e| {
+                D::Error::custom(format!("the slit's position: {e}; {SLIT_FIELDS}"))
+            })?,
+            height_cm: serde_json::from_value(field("height_cm")?)
+                .map_err(|e| D::Error::custom(format!("the slit's height_cm: {e}")))?,
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -242,7 +281,7 @@ pub fn schema_properties() -> Value {
         "slit": {
             "type": "object",
             "properties": {
-                "position": {"type": "string", "enum": ["left", "right", "front", "back", "front_left", "front_right"], "description": "The wearer's side: left is on the right of a photo from the front"},
+                "position": {"type": "string", "enum": ["left", "right", "front", "back", "front_left", "front_right"], "description": "The wearer's side: left is on the right of a photo from the front. left/right: in that side seam; front_left/front_right: over that leg, in front"},
                 "height_cm": {"type": "number", "description": "From the hem up"}
             },
             "required": ["position", "height_cm"]
@@ -2481,6 +2520,28 @@ mod tests {
                 .err()
                 .unwrap_or_default();
             assert!(e.contains(says), "{v}: {e}");
+        }
+    }
+
+    #[test]
+    fn a_slit_reads_side_as_position_and_says_what_it_takes() {
+        let read = |v: Value| serde_json::from_value::<GarmentSpec>(v);
+        let s = read(json!({"slit": {"side": "left", "height_cm": 70}})).unwrap();
+        assert_eq!(
+            s.slit,
+            Some(Slit {
+                position: SlitAt::Left,
+                height_cm: 70.
+            })
+        );
+        // What the second real-model run sent: the error names the slit and its positions.
+        for v in [
+            json!({"slit": {"height_cm": 70, "seam": "front", "side": "left"}}),
+            json!({"slit": {"height_cm": 70}}),
+            json!({"slit": {"position": "leftish", "height_cm": 70}}),
+        ] {
+            let e = read(v.clone()).unwrap_err().to_string();
+            assert!(e.contains("slit") && e.contains("front_left"), "{v}: {e}");
         }
     }
 
