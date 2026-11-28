@@ -3578,7 +3578,7 @@ impl Atelier {
             }
         };
         if name == "simulate"
-            && let Some((_, super::agent_hub::Pending::Simulate { until, seconds })) =
+            && let Some((_, super::agent_hub::Pending::Simulate { until, seconds, .. })) =
                 &self.agent.running
         {
             let left = until

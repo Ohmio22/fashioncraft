@@ -150,6 +150,8 @@ mod radial;
 mod redrape_ui;
 #[path = "atelier/render_ui.rs"]
 mod render_ui;
+#[path = "atelier/rest.rs"]
+mod rest;
 #[path = "atelier/scene_ui.rs"]
 mod scene_ui;
 #[path = "atelier/script_ui.rs"]
@@ -170,6 +172,8 @@ mod settings;
 mod sewing_ui;
 #[path = "atelier/shapes_ui.rs"]
 mod shapes_ui;
+#[path = "atelier/shortcuts_ui.rs"]
+mod shortcuts_ui;
 #[path = "atelier/stage_settings.rs"]
 mod stage_settings;
 #[path = "atelier/steam_ui.rs"]
@@ -432,6 +436,7 @@ pub fn run(
                 settings: simulation,
                 metrics: None,
                 cadence: Default::default(),
+                rest: Default::default(),
                 simulation_error: None,
                 status: i18n::tr(ui_lang, "Ready · Space to start the simulation").into(),
                 grab: None,
@@ -490,6 +495,8 @@ struct Atelier {
     menu_windows: native_menu::MenuWindows,
     palette: command_palette::Palette,
     cadence: perf::Cadence,
+    /// Pauses a simulation whose cloth has come to rest, until the next change.
+    rest: rest::RestWatch,
     simulation_error: Option<String>,
     issue: issue_ui::IssueUi,
     quick: quick_actions::QuickActions,
@@ -682,6 +689,8 @@ impl Atelier {
                 if self.authoring.animation.recording() {
                     return Err("Recording · stop it from the timeline first".into());
                 }
+                // Each start counts the rest afresh.
+                self.rest.reset();
                 if self.playing {
                     self.playing = false;
                 } else if self.prepare_simulation() {
@@ -997,6 +1006,8 @@ impl Atelier {
                 let display = &mut self.prefs.garment_display;
                 display.piece_names = !display.piece_names;
             }
+            Id::ShowToolNames => self.prefs.tool_names = !self.prefs.tool_names,
+            Id::KeyboardShortcuts => shortcuts_ui::open(ctx),
             Id::SmoothCurve => self.smooth_selected_points()?,
             Id::AddTape => self.tape_selected_line()?,
             Id::AutoSewing => self.auto_sew()?,
@@ -1359,6 +1370,29 @@ impl Atelier {
     fn step(&mut self, ctx: &egui::Context) -> bool {
         self.submit(ctx, true)
     }
+    /// What the simulation runs on, to tell when a resting one should carry on.
+    fn rest_key(&self) -> rest::RestKey {
+        rest::RestKey {
+            generation: self.generation,
+            garment: std::sync::Arc::as_ptr(&self.scene.garment) as usize,
+            collider: std::sync::Arc::as_ptr(&self.scene.collider) as usize,
+            settings: self.settings.clone(),
+            grabbing: self.grab.is_some(),
+        }
+    }
+    /// Whether a simulation may pause itself at rest: not when asked not to, nor while a
+    /// demo, a measurement or a recording counts on its clock.
+    fn rest_allowed(&self) -> bool {
+        self.prefs.sleep_at_rest
+            && self.demo.is_none()
+            && self.perf.is_none()
+            && !self.smoke
+            && !self.authoring.animation.recording()
+    }
+    /// The simulation is on but paused because the cloth is at rest.
+    fn resting(&self) -> bool {
+        self.playing && self.rest.asleep()
+    }
     /// Takes the worker's latest step, if it finished since the last frame.
     fn take_simulation_result(&mut self) {
         let done = self.receive.lock().unwrap().take();
@@ -1372,6 +1406,19 @@ impl Atelier {
                     self.scene.state = state;
                     self.status = "Dynamic simulation · OGC contacts".into();
                     self.metrics = Some(m);
+                    if self.playing
+                        && self.rest_allowed()
+                        && self
+                            .rest
+                            .observe(self.scene.state.time, &self.scene.state.v)
+                    {
+                        self.rest.sleep(self.rest_key());
+                        self.status = i18n::tr(
+                            self.prefs.language,
+                            "At rest · the simulation carries on at the next change",
+                        )
+                        .into();
+                    }
                     self.advance_pose_transition();
                     self.observe_seam_breaks();
                 }
@@ -1394,6 +1441,14 @@ impl Atelier {
             }
             return true;
         }
+        // A resting simulation carries on once anything it runs on changes.
+        if self.rest.asleep() && (!self.playing || !self.rest_allowed()) {
+            self.rest.reset();
+        } else {
+            let key = self.rest_key();
+            self.rest.wake_if_changed(&key);
+        }
+        let playing = self.playing && !self.rest.asleep();
         let scene = FittingScene {
             garment: self.scene.garment.clone(),
             collider: self.scene.collider.clone(),
@@ -1405,7 +1460,7 @@ impl Atelier {
             &self.send,
             Work {
                 generation: self.generation,
-                playing: self.playing,
+                playing,
                 once,
                 scene,
                 settings: self.settings.clone(),
@@ -1414,7 +1469,7 @@ impl Atelier {
                 ctx: ctx.clone(),
             },
         );
-        self.pending = sent.is_ok() && (self.playing || once);
+        self.pending = sent.is_ok() && (playing || once);
         if let Err(error) = sent {
             self.playing = false;
             self.status = error;
@@ -1488,7 +1543,12 @@ impl Atelier {
         p.state = None;
         p.mesh_signature = None;
         p.prearrange = false;
-        self.load(p)
+        if !self.load(p) {
+            return false;
+        }
+        // Ruffles have no place of their own on the body: they hang from their hem again.
+        self.relay_hanging_details();
+        true
     }
     fn remesh(&mut self) {
         let mut p = self.project.clone();
@@ -1919,6 +1979,7 @@ impl eframe::App for Atelier {
             self.scene_window(&ctx);
             self.obj_export_window(&ctx);
             self.print_window(&ctx);
+            self.shortcuts_window(&ctx);
             self.avatar_shape_window(&ctx);
             self.avatar_maker_window(&ctx);
             self.avatar_library_window(&ctx);
@@ -1951,7 +2012,7 @@ impl eframe::App for Atelier {
             self.authoring.board.snap_mm = self.prefs.snap_mm;
         }
         egui::Panel::bottom("status").show(ui, |ui| {
-            self.cadence.update(std::time::Instant::now(), self.scene.state.time, self.generation, self.playing);
+            self.cadence.update(std::time::Instant::now(), self.scene.state.time, self.generation, self.playing && !self.resting());
             ui.horizontal(|ui| {
                 let ui_lang = self.prefs.language;
                 // The state as a dot (green at rest, fuchsia while simulating) and a word.
@@ -2108,7 +2169,7 @@ impl eframe::App for Atelier {
         self.document.dirty |= self.settings != previous_simulation;
         self.document_tick(&ctx);
         self.submit(&ctx, false);
-        if self.playing {
+        if self.playing && !self.resting() {
             ctx.request_repaint_after(Duration::from_millis(16));
         }
         if self.pending {

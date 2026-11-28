@@ -41,7 +41,7 @@ provider's environment variable is used.
 the provider you pick. API-key connections use the provider’s API billing. A local model keeps everything
 on your computer.
 
-**Claude through Claude Code.** Select **Claude (Claude Code CLI)** in Connection. Sign in to Claude Code with `claude auth login` if prompted. On macOS the app detects the Claude Code executable installed by Claude Desktop, including when Finder has a different PATH from Terminal. Set `FASHIONCRAFT_CLAUDE` to select a particular executable. The assistant passes chat history and requested screenshots to Claude Code and runs the requested garment tools in the open editor. External MCP access can stay off.
+**Claude through Claude Code.** Select **Claude (Claude Code CLI)** in Connection. Sign in to Claude Code with `claude auth login` if prompted. On macOS the app detects the Claude Code executable installed by Claude Desktop, including when Finder has a different PATH from Terminal. Set `FASHIONCRAFT_CLAUDE` to select a particular executable. The assistant passes chat history and requested screenshots to Claude Code and runs the requested garment tools in the open editor. External MCP access can stay off. FashionCraft's system prompt goes as Claude Code's own (`--system-prompt`), and the conversation as one content block per message after a block with the tool list, each screenshot after the message that brought it: the blocks of one request come again unchanged at the start of the next, so Claude Code's prompt cache keeps them (a single growing block never matched: about 11 % of the input was cached). Replaying the user's dress job with a stand-in, 74 % of what each request sends repeats the last one.
 
 **ChatGPT through Codex CLI.** Choose **ChatGPT (Codex CLI)** under Connection. The panel starts
 Codex in the background and sends the chat, available garment tools and any requested screenshots
@@ -74,7 +74,7 @@ that provider's models), what the conversation has used, and copy, settings and 
 answer folds the tools it ran into one line ("5 steps in the project · 3 min 20 s", the whole
 turn's time, the model's thinking included) that opens to each step with its result and
 screenshots, the details in words (pieces and fabrics by name, colours by name, "6 points" for an
-outline); a plan the model shows (the `plan` tool) and the check after
+outline); a plan the model shows (the `plan` tool, which it calls again as steps finish; after 8 steps without that, it is reminded) and the check after
 simulating (`check_garment`) show as cards. **Back to before this message**, under each of your
 messages, puts the project back as it was when you sent it (Undo brings the work back) and tells
 the model so with your next message. With pieces selected, the message box shows **This piece:
@@ -128,7 +128,10 @@ draw it again by coordinates. `guide('dress_recipes')` gives the drafted dress's
 segments and three recipes made of existing tools: a halter or cut-in shoulders (`move_points`
 with `pieces [front, back]`, scooped armholes), a high-low hem (a point added in the middle of each
 hem, moved up in front and down behind, rounded with `bend_segment`) and a ruffle (`add_detail`
-ruffle).
+ruffle), which comes last, once the body's fit, neckline and straps are settled. Ruffles are
+found from their seams and follow the garment: a reset lays them hanging from their hem again,
+and an edit of the dress under them on a drape lays them again from the new hem instead of being
+refused for starting inside them.
 
 **How long a job runs.** The Assistant works until the job is done: there is no limit on its
 steps. It is kept from wandering instead: every 15 steps without a simulation the model is told
@@ -337,7 +340,7 @@ goes away.
 
 | Tool | What it does |
 |---|---|
-| `simulate` | Runs the simulation for 0.5 to 60 seconds, then reports every seam's gap and the warnings. |
+| `simulate` | Runs the simulation until the cloth comes to rest (its points slower than 1 cm/s on average and 5 cm/s at most, as `check_garment` judges it; not before 3 s), at most `seconds` (30 by default), then reports the open seams, the warnings and `check_garment`'s short check, so no separate check is needed. `until_settled: false` runs exactly `seconds`. |
 | `render` | A photoreal path-traced picture of the 3D view, saved to `Documents/FashionCraft/<name>.png`. Uses the GPU. |
 | `save_project` | Saves the project to `Documents/FashionCraft/<name>.json`. |
 | `export_garment` | Exports the garment to `Documents/FashionCraft/<name>.obj` or `.glb`. |
@@ -385,7 +388,7 @@ the command accepts it. Four commands are not offered, each with its reason (`ed
 
 | Tool | What it does |
 |---|---|
-| `check_garment` | After simulating: a short list of problems, each with where it is (piece, area, nearest segment, height): open seams with their gaps, strained cloth, tight spots pressing on the body, cloth inside the body, and a drape that has not settled; with `view`, a picture from that view. The shared prompt tells agents to call it every time they simulate. It answers ok, the problems and the counts; `details: true` adds every number. A sleeve cap eased into its armhole on purpose is not a problem. |
+| `check_garment` | After simulating: a short list of problems, each with where it is (piece, area, nearest segment, height): open seams with their gaps, strained cloth, tight spots pressing on the body, cloth inside the body, and a drape that has not settled; with `view`, a picture from that view. simulate already returns its short check; call it for every number (`details: true`) or a picture. It answers ok, the problems and the counts; `details: true` adds every number. A sleeve cap eased into its armhole on purpose is not a problem. |
 | `guide` | Short notes on pattern making and sewing (grain, ease, seam allowance, notches, darts, set-in sleeves…) and how FashionCraft does each. |
 | `project_notes` | Adds or removes one of the notes kept with the project (who it is for, sizes, fabrics, the workshop's rules); they go to the model at the start of every conversation and show in the Assistant's new chat. |
 

@@ -57,6 +57,9 @@ pub const DEFAULT_MAX_SUBSTEPS: usize = 16;
 /// The split a step gets with "Full-speed falls" off: enough for sewing and draping (cloth
 /// moving up to about 0.8 m/s at 1/60 s and 3 mm), and no more work while cloth falls.
 pub const CAPPED_MAX_SUBSTEPS: usize = 4;
+/// Friction of the editor's new documents: a typical value for cotton on skin and on cotton.
+/// [`VbdSettings::default`] keeps none, as the solvers' fixtures and probes expect.
+pub const EDITOR_FRICTION: f64 = 0.3;
 fn default_max_substeps() -> usize {
     DEFAULT_MAX_SUBSTEPS
 }

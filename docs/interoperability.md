@@ -34,7 +34,9 @@ and notch-marker extents are included in the page bounds. It is an untiled
 single-sheet export, **not a ready-to-cut pattern**: it has no cutting
 certification, printer compensation, nesting, grading, page tiling or PDF
 layout. Curves are sampled polylines; downstream viewers can still apply their
-own scaling. See [markings](markings.md) for the schema and geometry limits.
+own scaling. See [markings](markings.md) for the schema and geometry limits. For tiled
+pages, test squares, a page of instructions and a printer correction, print the PDF instead
+(see [printing](printing.md)).
 
 All artifacts are prepared after one full template validation, before existing
 files are replaced. A template or geometry error leaves those files unchanged.

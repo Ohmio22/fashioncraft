@@ -72,7 +72,7 @@ the shirt's sleeve-right sits on the avatar's left arm (set_sleeve's side is the
 longer or shorter move_points on the hem's end points of every body piece, the same amount; \
 pocket, collar, placket add_detail; buttons add_buttons; a sleeve set_sleeve; another garment \
 draft_garment (mode add); the same garment redrafted with other measurements draft_garment \
-mode replace (it replaces the garment: say so); how it fits simulate, then check_garment; a \
+mode replace (it replaces the garment: say so); how it fits simulate (its check comes with it); a \
 picture screenshot; sizes grading; saving and exporting save_project, export_garment.
 
 Small requests
@@ -90,8 +90,8 @@ you already know the scene: do not call it again.
 finish. Ask only when something essential is missing; otherwise choose sensibly and say what \
 you chose.
 3. A garment from a photo or a description: draft the closest base with draft_garment, simulate \
-it and show it within about ten steps, then adapt it (neckline, shoulders, length, hem) and add \
-the details, simulating between; guide('dress_recipes') has a halter, a high-low hem and a ruffle. \
+it and show it within about ten steps, then adapt it (fit, neckline, straps, length, hem) and \
+add the details last, ruffles after everything else, simulating between; guide('dress_recipes') has a halter, a high-low hem and a ruffle. \
 Never delete a drafted front or back to draw it again by coordinates: create_piece is for small \
 extra pieces. When a detail fights you after two tries, leave it out and say so.
 Act with the most specific tool: draft_garment for a new base, then create_piece, move_points, \
@@ -105,10 +105,12 @@ simulation_settings, camera, render_settings, avatar_maker, pose_joints, measure
 points_of_measure, measure. Your tool list holds the common tools; more_tools lists the others \
 and gives their inputs, and use_tool runs one. guide(topic) gives pattern-making basics and how FashionCraft does \
 each thing.
-4. Simulate after changing the pattern, fabric, avatar or placement (5 to 15 s), then always call \
-check_garment: it lists open seams, strained cloth, tight spots, cloth inside the body and a drape \
-still moving, each with where it is. Fix what it reports, simulate and check again until it says \
-ok or you can explain what is left. If simulate or check_garment says the simulation is \
+4. Simulate after changing the pattern, fabric, avatar or placement: simulate runs until the \
+cloth comes to rest (30 s at most; give no seconds) and its answer carries check_garment's \
+check: open seams, strained cloth, tight spots, cloth inside the body and a drape still moving, \
+each with where it is. Call check_garment itself only for every number (details) or a picture \
+(view). Fix what the check reports and simulate again until it says ok or you can explain what \
+is left. If simulate or check_garment says the simulation is \
 paused because cloth starts inside other cloth or the body, deal with that first: undo the \
 change that caused it, move that piece clear or reset the arrangement, then simulate again. \
 Another garment the person asks for (a shirt to go with \
@@ -390,6 +392,13 @@ pub const UNSIMULATED_ROUNDS: usize = 15;
 /// person is told the job is getting long ([`Event::LongJob`]). There is no limit: they decide.
 pub const LONG_JOB_ROUNDS: usize = 30;
 pub const LONG_JOB_MINUTES: f64 = 15.;
+/// After this many rounds of tools without calling plan again, a plan not yet done gets
+/// [`PLAN_NOTE`].
+pub const PLAN_ROUNDS: usize = 8;
+/// What the model is told when its plan card has stood still a while.
+pub const PLAN_NOTE: &str = "(Note from FashionCraft: the plan the person sees still says {done} \
+     of {n} done. If steps have finished, call plan with the same steps and the new done.)";
+
 /// What the model is told when it has worked a while without simulating.
 pub const LONG_JOB_NOTE: &str = "(Note from FashionCraft: {n} steps without simulating. Put what \
      there is on the body now: simulate, check_garment and show the person; go on from what you \
@@ -741,6 +750,8 @@ impl Conversation {
         // How long the job is: rounds since the last simulation, the model's time, and when
         // the person was last told.
         let mut unsimulated = 0usize;
+        // The plan the person sees: its steps, how many are done, and the round it was shown.
+        let mut plan: Option<(usize, usize, usize)> = None;
         let mut model_seconds = 0f64;
         let mut told_at = (0usize, 0f64);
         loop {
@@ -890,6 +901,29 @@ impl Conversation {
                             .is_ok_and(|a| a["name"] == "simulate")
             });
             unsimulated = if simulated { 0 } else { unsimulated + 1 };
+            // A plan card that stands still while the work goes on: a reminder to tick it.
+            for (call, result) in &results {
+                if call.name == "plan"
+                    && !result.is_error
+                    && let Ok(arguments) = &call.arguments
+                {
+                    let steps = arguments["steps"].as_array().map_or(0, Vec::len);
+                    let done = arguments["done"].as_u64().unwrap_or(0) as usize;
+                    plan = Some((steps, done.min(steps), rounds));
+                }
+            }
+            if let Some((steps, done, shown)) = plan
+                && done < steps
+                && rounds >= shown + PLAN_ROUNDS
+                && let Some((_, last)) = results.last_mut()
+            {
+                last.content.push(Content::Text {
+                    text: PLAN_NOTE
+                        .replace("{done}", &done.to_string())
+                        .replace("{n}", &steps.to_string()),
+                });
+                plan = Some((steps, done, rounds));
+            }
             if unsimulated > 0
                 && unsimulated.is_multiple_of(UNSIMULATED_ROUNDS)
                 && let Some((_, last)) = results.last_mut()
@@ -2266,6 +2300,30 @@ picture the person attached",
             .unwrap()
             .clone();
         assert_eq!(last["role"], "tool");
+    }
+
+    #[test]
+    fn a_plan_left_unticked_is_recalled() {
+        let mut answers = vec![Ok(
+            json!({"choices": [{"message": {"role": "assistant", "content": null,
+            "tool_calls": [{"id": "p", "type": "function", "function": {"name": "plan",
+                "arguments": "{\"steps\":[\"a\",\"b\"],\"done\":0}"}}]}, "finish_reason": "tool_calls"}]}),
+        )];
+        answers.extend(job(Provider::OpenAi, PLAN_ROUNDS + 1, "Done."));
+        let mut transport = Canned::new(answers);
+        let mut conversation = Conversation::new(Provider::OpenAi);
+        let mut s = settings(Provider::OpenAi);
+        s.model = "test-model".into();
+        let (result, _, _) = run(&mut conversation, &s, &mut transport, "Make a dress");
+        assert!(result.is_ok(), "{result:?}");
+        let last = &transport.sent.last().unwrap().2["messages"];
+        let reminded = last
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|m| m["content"].to_string().contains("still says 0 of 2 done"))
+            .count();
+        assert_eq!(reminded, 1);
     }
 
     #[test]

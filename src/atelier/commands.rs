@@ -170,6 +170,8 @@ pub enum CommandId {
     OpenUserManual,
     OpenWhatsNew,
     ShowPieceNames,
+    ShowToolNames,
+    KeyboardShortcuts,
     SmoothCurve,
     SplitSegment,
     AddTape,
@@ -1761,6 +1763,24 @@ pub const REGISTRY: &[CommandDescriptor] = &[
         NativeWorkspace
     ),
     entry!(
+        ShowToolNames,
+        "display.tool_names",
+        "Tool names under the icons",
+        Workspace,
+        None,
+        Preference,
+        NativeWorkspace
+    ),
+    entry!(
+        KeyboardShortcuts,
+        "help.shortcuts",
+        "Keyboard shortcuts",
+        Workspace,
+        None,
+        NotUndoable,
+        NativeWorkspace
+    ),
+    entry!(
         SmoothCurve,
         "pattern.smooth_curve",
         "Round the selected points into a smooth curve",
@@ -2503,7 +2523,8 @@ pub fn agent_use(id: CommandId) -> AgentUse {
         | PointsOfMeasure
         | TearSeam
         | EditTears
-        | AddDiamondDart => AgentUse::Window,
+        | AddDiamondDart
+        | KeyboardShortcuts => AgentUse::Window,
         NewProject | OpenProject | SaveProject | SaveProjectAs | RecoverSnapshot | ImportAvatar
         | ImportDxf | ImportDxfAama | ImportSvg | ExportSession | ExportPointCache
         | ExportObjSequence | CaptureView3d | CaptureVideo | ExportGltf | ExportDxfAama
@@ -2601,6 +2622,7 @@ pub fn agent_use(id: CommandId) -> AgentUse {
         | ShowInternalLines
         | RefreshTextures
         | ShowPieceNames
+        | ShowToolNames
         | SmoothCurve
         | SplitSegment
         | AddTape
@@ -2692,6 +2714,9 @@ pub fn agent_reason(id: CommandId) -> Option<&'static str> {
         ToggleHistory => "shows the history panel to the person; edit.undo and edit.redo run",
         ToggleAssistant => "opens the Assistant panel itself",
         ShowHome => "the start screen is for the person; agents start a garment with draft_garment",
+        KeyboardShortcuts => {
+            "shows the person the keys of the commands; command_list has every command an agent can run"
+        }
         OpenSceneObjects | AddAvatarObject => {
             "scene props come from 3D files the person picks in a file dialog"
         }

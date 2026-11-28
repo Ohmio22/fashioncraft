@@ -400,9 +400,28 @@ impl SkirtMeasurements {
     }
 }
 
+/// Front-to-back depth of the hip section the skirt wraps around, as a share of its width.
+const SKIRT_WRAP_ASPECT: f64 = 1.35;
+/// Where the body's centre is front to back, metres: the library avatars stand on it.
+const SKIRT_WRAP_CENTRE_Z_M: f64 = 0.03;
+
+/// Half the width and half the depth, metres, of the ellipse a skirt for a `hip_m` hip
+/// starts wrapped on: clear of the hips and of the thighs below them, which stand out further
+/// than the hip girth says, yet close enough that the side seams close in moments.
+fn skirt_wrap(hip_m: f64) -> (f64, f64) {
+    // The hip as an ellipse 1.4 times as wide as deep has a half width of the girth / 5.42
+    // (Ramanujan's perimeter); a fifth more and 2 cm keep the thighs inside.
+    let half_width = 1.2 * hip_m / 5.42 + 0.02;
+    (half_width, half_width / SKIRT_WRAP_ASPECT)
+}
+
 /// A skirt drafted from `m`: a front and a back of the same outline, from the waist out to
 /// the hip and on down to a hem as much wider as the flare asks, sewn down both sides. The
 /// waist is left open; its girth with the ease keeps the skirt up on the body.
+///
+/// The pieces start wrapped around the hips, the front from the front and the back from the
+/// back, with their sides a few centimetres apart. Laid flat well in front of and behind the
+/// body, the pieces fell past the hips before their seams could close them around it.
 pub fn skirt(m: &SkirtMeasurements, subdivisions: u32) -> Result<GarmentTemplate, String> {
     m.validate()?;
     let cx = 0.5;
@@ -436,12 +455,28 @@ pub fn skirt(m: &SkirtMeasurements, subdivisions: u32) -> Result<GarmentTemplate
         p.edges = edges.iter().map(|e| e.to_string()).collect();
         p
     });
-    for (panel, z) in template.panels.iter_mut().zip([0.30, -0.22]) {
+    let (half_width, depth) = skirt_wrap(m.hip_m);
+    // The front bends back towards the body (a positive radius curves towards −z) and the
+    // back forwards, each round its own half of the ellipse.
+    for (panel, side) in template.panels.iter_mut().zip([1., -1.]) {
         panel.name = format!("skirt {}", panel.id);
         panel.polygon = polygon.clone();
         panel.pattern.width = 2. * hem + 0.02;
         panel.pattern.height = m.length_m;
-        panel.placement.translation = DVec3::new(-(cx + shift), m.waist_height_m, z);
+        panel.placement.translation = DVec3::new(
+            -(cx + shift),
+            m.waist_height_m,
+            SKIRT_WRAP_CENTRE_Z_M + side * depth,
+        );
+        template.panel_wraps.insert(
+            panel.id.clone(),
+            super::template::PanelWrap {
+                axis_x_m: cx + shift,
+                radius_m: side * depth,
+                max_angle_degrees: 90.,
+                half_width_m: Some(half_width),
+            },
+        );
     }
     template.seams = sewn
         .iter()

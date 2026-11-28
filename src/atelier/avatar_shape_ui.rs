@@ -377,24 +377,21 @@ impl Default for SkirtDraftUi {
 }
 
 impl Atelier {
-    /// The measurements of the current avatar a skirt should fit, centimetres.
+    /// The measurements of the current avatar a skirt should fit, centimetres. The waist and
+    /// the hip are placed at the heights their girths are taken at: a waist girth taken at the
+    /// narrowest part of the torso but placed lower, where the body is wider, made the skirt
+    /// too tight to sit where it was put.
     fn avatar_skirt_values(&self) -> Result<[f64; 7], String> {
         let measured = measure(&self.project.avatar_path)?;
-        let joint = |id: &str| {
-            measured
-                .joints
-                .get(id)
-                .copied()
-                .ok_or_else(|| format!("The avatar lacks the joint {id}"))
-        };
-        let (waist, leg) = (joint("joint-spine-3")?, joint("joint-l-upper-leg")?);
+        let [_, waist_y, hip_y] =
+            fashioncraft::avatar_shape::girth_heights(&measured.body, &measured.joints)?;
         let now = measured.now;
         let mut v = self.authoring.skirt_draft.values;
         v[0] = now.waist_m * 100.;
         v[1] = now.hip_m * 100.;
-        v[3] = (waist.y - leg.y + 0.03) * 100.;
+        v[3] = (waist_y - hip_y) * 100.;
         v[4] = 55. * now.height_m / 1.75;
-        v[6] = (waist.y + 0.01) * 100.;
+        v[6] = waist_y * 100.;
         Ok(v.map(|x| (x * 10.).round() / 10.))
     }
 

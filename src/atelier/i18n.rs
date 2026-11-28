@@ -2596,6 +2596,23 @@ fn spanish(text: &str) -> Option<&'static str> {
             "Una hoja blanca con piezas tintadas en vez del tablero gris con piezas blancas"
         }
         "Full-speed falls" => "Caídas a toda velocidad",
+        "Pause at rest" => "Pausar en reposo",
+        "Tool names under the icons" => "Nombres bajo los iconos",
+        "Keyboard shortcuts" => "Atajos de teclado",
+        "Quick" => "Rápido",
+        "Hint" => "Pista",
+        "Tools" => "Herramientas",
+        "Search…" => "Buscar…",
+        "No command has those keys or that name" => "Ninguna orden tiene esas teclas o ese nombre",
+        "The keys of the keyboard map chosen in Settings › Keyboard map. A tool shows its keys when you hover it, too." => {
+            "Las teclas del mapa elegido en Ajustes › Mapa de teclas. Cada herramienta muestra también sus teclas al pasar el ratón por encima."
+        }
+        "Once the cloth has stayed still for half a second, the simulation pauses and stops redrawing, sparing the computer; it carries on by itself at the next change (an edit, a grab, a pose, a setting)" => {
+            "Cuando la tela lleva medio segundo quieta, la simulación se pausa y deja de redibujar, para no cansar al ordenador; sigue sola al siguiente cambio (una edición, un tirón, una pose, un ajuste)"
+        }
+        "At rest · the simulation carries on at the next change" => {
+            "En reposo · la simulación sigue al siguiente cambio"
+        }
         "Let cloth fall as fast as gravity takes it: a step is split into up to 16 shorter ones while cloth moves fast. Off, it splits into up to 4, enough for sewing and draping, and falling cloth is held to about 0.8 m/s. Settled cloth is unaffected" => {
             "Deja que la tela caiga tan deprisa como la lleva la gravedad: un paso se divide en hasta 16 más cortos mientras la tela se mueve deprisa. Desactivado, se divide en hasta 4, suficiente para coser y drapear, y la tela que cae se frena a unos 0,8 m/s. La tela asentada no cambia"
         }
@@ -2657,8 +2674,46 @@ fn spanish(text: &str) -> Option<&'static str> {
         "A3" => "A3",
         "Letter" => "Carta",
         "One sheet" => "Una sola hoja",
-        "Pieces at actual size, tiled over framed pages to trim and tape edge to edge. Print at 100% and check the 100 mm ruler." => {
-            "Piezas a tamaño real, repartidas en páginas con marco para recortar y pegar borde con borde. Imprime al 100 % y comprueba la regla de 100 mm."
+        "A0 (print shop)" => "A0 (copistería)",
+        "36 × 48 in (print shop)" => "36 × 48 in (copistería)",
+        "Plotter roll, 24 in" => "Rollo de plóter, 24 in",
+        "Plotter roll, 36 in" => "Rollo de plóter, 36 in",
+        "Plotter roll, 42 in" => "Rollo de plóter, 42 in",
+        "Projector" => "Proyector",
+        "Pieces at actual size on one page as large as the pattern, for a plotter or a print shop." => {
+            "Piezas a tamaño real en una página tan grande como el patrón, para un plóter o una copistería."
+        }
+        "Pieces at actual size in light lines on black, to project onto the cutting table. Zoom until the test square measures 50 mm." => {
+            "Piezas a tamaño real en líneas claras sobre negro, para proyectar sobre la mesa de corte. Ajusta el zoom hasta que el cuadro de prueba mida 50 mm."
+        }
+        "Pieces at actual size in strips down the roll, framed and matched by triangles." => {
+            "Piezas a tamaño real en tiras a lo largo del rollo, con marco y casadas por triángulos."
+        }
+        "Pieces at actual size, tiled over framed pages: trim along the frames and tape the pages so the triangles with the same names make diamonds." => {
+            "Piezas a tamaño real, repartidas en páginas con marco: recorta por los marcos y pega las páginas de modo que los triángulos con el mismo nombre formen rombos."
+        }
+        "Instructions page first, with the test square and the page map" => {
+            "Primero una página de instrucciones, con el cuadro de prueba y el mapa de páginas"
+        }
+        "Every page has a 50 mm test square. Print at 100 % (actual size), never “fit to page”." => {
+            "Cada página lleva un cuadro de prueba de 50 mm. Imprime al 100 % (tamaño real), nunca «ajustar a la página»."
+        }
+        "Check the printer" => "Comprobar la impresora",
+        "If the test square prints a little off at 100 %, print the check page on this paper, measure its 100 mm square and type what you measured. It is kept for this paper." => {
+            "Si el cuadro de prueba sale un poco desviado al 100 %, imprime la página de comprobación en este papel, mide su cuadro de 100 mm y escribe lo que mediste. Se guarda para este papel."
+        }
+        "Save the check page…" => "Guardar la página de comprobación…",
+        "Measured across" => "Medido a lo ancho",
+        "Measured down" => "Medido a lo alto",
+        "No correction: the pattern prints as drawn." => {
+            "Sin corrección: el patrón se imprime tal como está dibujado."
+        }
+        "Corrected for this printer, across and down:" => {
+            "Corregido para esta impresora, a lo ancho y a lo alto:"
+        }
+        "No correction" => "Sin corrección",
+        "Printer check page saved: print it at 100 % and measure its square ·" => {
+            "Página de comprobación guardada: imprímela al 100 % y mide su cuadro ·"
         }
         "Save PDF…" => "Guardar PDF…",
         "Save SVG (one sheet)…" => "Guardar SVG (una hoja)…",

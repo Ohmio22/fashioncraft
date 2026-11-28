@@ -74,25 +74,28 @@ fn executable() -> PathBuf {
 }
 
 fn input(body: &Value) -> io::Result<File> {
-    let mut history = super::cli_process::history(body);
-    let mut images = Vec::new();
-    for msg in history["messages"].as_array_mut().into_iter().flatten() {
-        for part in msg["content"].as_array_mut().into_iter().flatten() {
-            if part["type"] == "image_url" {
-                let data = part["image_url"]["url"]
-                    .as_str()
-                    .and_then(|s| s.strip_prefix("data:image/png;base64,"))
-                    .ok_or_else(|| io::Error::other("Invalid FashionCraft screenshot"))?;
-                images.push(json!({"type":"image","source":{"type":"base64","media_type":"image/png","data":data}}));
-                *part =
-                    json!({"type":"text","text":format!("Attached screenshot {}",images.len())});
-            }
+    let history = super::cli_process::history(body);
+    // The tool list, then one block per message, each picture right after the message that
+    // brought it: every block of the last request comes again unchanged at the start of this
+    // one, so Claude Code's prompt cache keeps them (one growing block never matched).
+    let (tools, messages) = super::cli_process::transcript_blocks(&history);
+    let mut content = vec![json!({"type": "text", "text": format!(
+        "Use this conversation and tool list. Return a final answer with an empty tool, or request one FashionCraft tool with arguments encoded as a JSON object string. FashionCraft executes the tool and returns its result.\n\n{tools}"
+    )})];
+    let mut pictures = 0;
+    for (text, images) in messages {
+        content.push(json!({"type": "text", "text": text}));
+        for image in images {
+            let data = image["image_url"]["url"]
+                .as_str()
+                .and_then(|s| s.strip_prefix("data:image/png;base64,"))
+                .ok_or_else(|| io::Error::other("Invalid FashionCraft screenshot"))?;
+            pictures += 1;
+            content
+                .push(json!({"type": "text", "text": format!("Attached screenshot {pictures}:")}));
+            content.push(json!({"type":"image","source":{"type":"base64","media_type":"image/png","data":data}}));
         }
     }
-    let mut content = vec![
-        json!({"type":"text","text":format!("Use this conversation and tool catalogue. Return a final answer with an empty tool, or request one FashionCraft tool with arguments encoded as a JSON object string. FashionCraft executes the tool and returns its result.\n{history}")}),
-    ];
-    content.extend(images);
     let mut stdin = tempfile::tempfile()?;
     serde_json::to_writer(
         &mut stdin,
@@ -203,9 +206,54 @@ mod tests {
             .unwrap();
         let frame: Value = serde_json::from_str(&input_text).unwrap();
         let blocks = frame["message"]["content"].as_array().unwrap();
-        assert!(!blocks[0]["text"].as_str().unwrap().contains("QUJD"));
-        assert_eq!(blocks[1]["source"]["data"], "QUJD");
-        assert_eq!(blocks[1]["source"]["media_type"], "image/png");
+        assert!(
+            blocks
+                .iter()
+                .filter_map(|b| b["text"].as_str())
+                .all(|t| !t.contains("QUJD"))
+        );
+        let image = blocks.iter().find(|b| b["type"] == "image").unwrap();
+        assert_eq!(image["source"]["data"], "QUJD");
+        assert_eq!(image["source"]["media_type"], "image/png");
+    }
+
+    #[test]
+    fn each_message_is_a_block_so_the_cache_keeps_the_last_request() {
+        let mut body = json!({"tools": [{"type": "function", "function": {"name": "simulate",
+                "description": "Run the cloth.", "parameters": {"properties": {}}}}],
+            "messages": [{"role": "system", "content": "FashionCraft's prompt"},
+                         {"role": "user", "content": "Make a dress"}]});
+        let blocks = |body: &Value| -> Vec<Value> {
+            let mut text = String::new();
+            input(body).unwrap().read_to_string(&mut text).unwrap();
+            let frame: Value = serde_json::from_str(&text).unwrap();
+            frame["message"]["content"].as_array().unwrap().clone()
+        };
+        let first = blocks(&body);
+        assert!(
+            first[0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("- simulate(): Run the cloth.")
+        );
+        assert!(
+            first
+                .iter()
+                .all(|b| !b.to_string().contains("FashionCraft's prompt")),
+            "the system prompt goes on the command line"
+        );
+        body["messages"].as_array_mut().unwrap().extend([
+            json!({"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "type": "function",
+                "function": {"name": "simulate", "arguments": "{}"}}]}),
+            json!({"role": "tool", "tool_call_id": "c1", "content": "Draped."}),
+        ]);
+        let next = blocks(&body);
+        assert_eq!(
+            next[..first.len()],
+            first[..],
+            "the last request's blocks come again unchanged"
+        );
+        assert_eq!(next.len(), first.len() + 2);
     }
 
     #[test]

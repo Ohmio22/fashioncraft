@@ -10,6 +10,10 @@ use super::*;
 
 /// Size of a tool button, points.
 const TOOL_PX: f32 = 25.;
+/// Width of a tool with its name under it (Display › Tool names under the icons), points.
+const NAMED_PX: f32 = 58.;
+/// Height of the name under a tool, points.
+const NAME_PX: f32 = 12.;
 
 /// Memory key of the open Shape by size window.
 const SHAPE_BY_SIZE: &str = "shape-by-size-window";
@@ -415,32 +419,61 @@ fn list_targets(group: &Group) -> Vec<&'static str> {
         .collect()
 }
 
-/// How wide a slot of the tool row is, points.
-fn slot_width(slot: &Slot) -> f32 {
+/// How wide a slot of the tool row is, points; wider with the tools' names under them.
+fn slot_width(slot: &Slot, named: bool) -> f32 {
     match slot {
         Slot::Separator => 14.,
+        _ if named => NAMED_PX + 1.,
         _ => TOOL_PX + 1.,
     }
 }
 
 /// How many of `slots` fit in `width`, leaving room for the » button when not all do, and not
 /// ending on a separator.
-fn fitting_slots(slots: &[Slot], width: f32) -> usize {
-    let total: f32 = slots.iter().map(slot_width).sum();
+fn fitting_slots(slots: &[Slot], width: f32, named: bool) -> usize {
+    let total: f32 = slots.iter().map(|s| slot_width(s, named)).sum();
     if total <= width {
         return slots.len();
     }
     let room = width - (TOOL_PX + 4.);
     let mut used = 0.;
     let mut count = 0;
-    while count < slots.len() && used + slot_width(&slots[count]) <= room {
-        used += slot_width(&slots[count]);
+    while count < slots.len() && used + slot_width(&slots[count], named) <= room {
+        used += slot_width(&slots[count], named);
         count += 1;
     }
     while count > 0 && matches!(slots[count - 1], Slot::Separator) {
         count -= 1;
     }
     count
+}
+
+/// `button` with `name` under it, in a cell [`NAMED_PX`] wide, when `named`; otherwise the
+/// button alone. A name too long for the cell ends in an ellipsis; the tooltip has it whole.
+fn named_cell<R>(
+    ui: &mut egui::Ui,
+    named: bool,
+    name: &str,
+    button: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    if !named {
+        return button(ui);
+    }
+    ui.allocate_ui_with_layout(
+        Vec2::new(NAMED_PX, TOOL_PX + NAME_PX),
+        egui::Layout::top_down(egui::Align::Center),
+        |ui| {
+            ui.spacing_mut().item_spacing.y = 0.;
+            let r = button(ui);
+            ui.add(
+                egui::Label::new(egui::RichText::new(name).size(9.))
+                    .truncate()
+                    .selectable(false),
+            );
+            r
+        },
+    )
+    .inner
 }
 
 impl Atelier {
@@ -503,7 +536,7 @@ impl Atelier {
         let pane = ui.max_rect().x_range();
         let row = ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 1.;
-            let cut = fitting_slots(slots, ui.available_width());
+            let cut = fitting_slots(slots, ui.available_width(), self.prefs.tool_names);
             for slot in &slots[..cut] {
                 self.tool_slot(ui, &ctx, slot);
             }
@@ -539,7 +572,11 @@ impl Atelier {
                         "Shapes, mirrors and booleans near the cursor"
                     )
                 );
-                let quick = icons::icon_only(ui, Icon::Bolt, TOOL_PX, false, &tip);
+                let named = self.prefs.tool_names;
+                let name = i18n::tr(self.prefs.language, "Quick");
+                let quick = named_cell(ui, named, name, |ui| {
+                    icons::icon_only(ui, Icon::Bolt, TOOL_PX, false, &tip)
+                });
                 self.smoke_target("quick_open", quick.rect.center());
                 if quick.clicked() {
                     self.quick.open(ui.ctx(), quick.rect.left_bottom());
@@ -547,7 +584,10 @@ impl Atelier {
             }
             Slot::Hint => {
                 let hint = i18n::tr(self.prefs.language, self.board_hint());
-                icons::icon_only(ui, Icon::Info, TOOL_PX, false, hint);
+                let name = i18n::tr(self.prefs.language, "Hint");
+                named_cell(ui, self.prefs.tool_names, name, |ui| {
+                    icons::icon_only(ui, Icon::Info, TOOL_PX, false, hint)
+                });
             }
         }
     }
@@ -695,19 +735,24 @@ impl Atelier {
             tip.push_str(reason.message());
         }
         let single = group.entries.len() == 1;
-        let (response, open) = if single {
-            (
-                icons::icon_only(ui, icon, TOOL_PX, in_use.is_some(), &tip),
-                false,
-            )
-        } else {
+        if !single {
             tip.push('\n');
             tip.push_str(i18n::tr(
                 language,
                 "More tools: the corner triangle or a right-click",
             ));
-            icons::flyout_button(ui, icon, TOOL_PX, in_use.is_some(), &tip)
-        };
+        }
+        let name = i18n::tr(language, label);
+        let (response, open) = named_cell(ui, self.prefs.tool_names, name, |ui| {
+            if single {
+                (
+                    icons::icon_only(ui, icon, TOOL_PX, in_use.is_some(), &tip),
+                    false,
+                )
+            } else {
+                icons::flyout_button(ui, icon, TOOL_PX, in_use.is_some(), &tip)
+            }
+        });
         if !single {
             self.smoke_target(
                 &format!("flyout_{}", group.id),
@@ -910,14 +955,19 @@ mod tests {
 
     #[test]
     fn rows_that_do_not_fit_fold_under_the_more_button_without_a_trailing_separator() {
-        let all: f32 = TOOLS_2D.iter().map(slot_width).sum();
-        assert_eq!(fitting_slots(TOOLS_2D, all + 1.), TOOLS_2D.len());
-        for width in [120., 200., 300., all - 1.] {
-            let cut = fitting_slots(TOOLS_2D, width);
-            assert!(cut < TOOLS_2D.len(), "{width}");
-            let used: f32 = TOOLS_2D[..cut].iter().map(slot_width).sum();
-            assert!(used + TOOL_PX + 4. <= width, "{width}: {used}");
-            assert!(cut == 0 || !matches!(TOOLS_2D[cut - 1], Slot::Separator));
+        for named in [false, true] {
+            let width_of = |s: &Slot| slot_width(s, named);
+            let all: f32 = TOOLS_2D.iter().map(width_of).sum();
+            assert_eq!(fitting_slots(TOOLS_2D, all + 1., named), TOOLS_2D.len());
+            for width in [120., 200., 300., all - 1.] {
+                let cut = fitting_slots(TOOLS_2D, width, named);
+                assert!(cut < TOOLS_2D.len(), "{width}");
+                let used: f32 = TOOLS_2D[..cut].iter().map(width_of).sum();
+                assert!(used + TOOL_PX + 4. <= width, "{width}: {used}");
+                assert!(cut == 0 || !matches!(TOOLS_2D[cut - 1], Slot::Separator));
+            }
         }
+        // Named tools are wider, so fewer fit in the same width.
+        assert!(fitting_slots(TOOLS_2D, 400., true) < fitting_slots(TOOLS_2D, 400., false));
     }
 }

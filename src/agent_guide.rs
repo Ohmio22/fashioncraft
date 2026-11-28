@@ -13,8 +13,9 @@ pub const TOPICS: &[(&str, &str, &str)] = &[
          create_piece, place_piece and sew.\n\
          3. Change shapes with the exact tools (set_segment_length, bend_segment, add_dart, \
          add_pleats, add_detail…) rather than moving raw points; use edit for anything else.\n\
-         4. simulate for 5–10 s, then check_garment. Fix what it reports (open seams, strain, \
-         cloth inside the body), simulate again and check again until it says ok.\n\
+         4. simulate (it runs until the cloth rests and its answer carries the check). Fix \
+         what the check reports (open seams, strain, cloth inside the body) and simulate \
+         again until it says ok.\n\
          5. At the end, one picture to verify the result (camera with a view and screenshot \
          true); not after every step: the numbers say most of it.\n\
          Every change is on Edit › Undo; tell the person what you changed.",
@@ -108,9 +109,11 @@ pub const TOPICS: &[(&str, &str, &str)] = &[
     (
         "simulation",
         "Simulating and judging a drape",
-        "simulate runs the cloth for wall-clock seconds and pauses. A first drape needs 5–10 \
-         s; a garment that started far from the body or a heavy fabric needs more. Judge only \
-         a settled drape: check_garment says whether it still moves. If seams stay open, the \
+        "simulate runs the cloth until it comes to rest (30 s at most, or the seconds given) \
+         and pauses, with check_garment's short check in its answer; until_settled false \
+         runs exactly the seconds given. A first drape settles in 5–15 s; a garment that \
+         started far from the body or a heavy fabric takes longer. Judge only a settled \
+         drape: the check says whether it still moves. If seams stay open, the \
          pieces may be too far apart, sewn reversed (twisted), or of unequal length. Cloth \
          inside the body usually means a piece started through it: place_piece or \
          transform_piece in 3D, then simulate again. simulation_settings changes quality \
@@ -166,7 +169,15 @@ pub const TOPICS: &[(&str, &str, &str)] = &[
          Halter or cut-in shoulders: narrow the shoulders toward the neck on both pieces at \
          once (move_points pieces [front, back], points [4], dx_cm -5; then points [9], dx_cm \
          5), and scoop the armholes (bend_segment front armhole-right and armhole-left, \
-         bulge_cm -2). A lower back: move_points back points [1, 2] dy_cm 8.\n\
+         bulge_cm -2). At most 5 cm a side: narrower straps hang the dress from two \
+         points, peak and open; scoop the armholes more instead. A lower back: move_points \
+         back points [1, 2] dy_cm 8.\n\
+         Sweetheart neckline (front): widen the neck first if wanted (move_points pieces \
+         [front, back] points [0] dx_cm -3, then points [3] dx_cm 3), lower its centre \
+         (move_points front [1, 2] dy_cm 8), add_point on front neck-bottom (the new point is \
+         2) and move it down for the V (move_points front [2] dy_cm 3), then round the two \
+         sides up (bend_segment front neck-left and neck-right, bulge_cm 1-2: more makes \
+         points), then look at a picture.\n\
          High-low hem: add_point on front hem and on back hem (the middle; the new point is \
          7 and the halves are hem and hem_2), then move_points front [7] dy_cm -20 (shorter \
          in front) and back [7] dy_cm 8 (longer behind), and round the front with bend_segment \
@@ -175,8 +186,11 @@ pub const TOPICS: &[(&str, &str, &str)] = &[
          move_points pieces [front, back] points [6, 7] dy_cm.\n\
          Ruffle or flounce: add_detail kind ruffle, segments the hem's segments of front and \
          back (any order), height_cm 12-25, fullness 1.5-2: it is gathered onto the hem and \
-         hangs below it, no place_piece. Add it once the hem's shape is done and before \
-         simulating (on a draped dress, command_run simulation.reset first).\n\
+         hangs below it, no place_piece. A second tier hangs from the first: segments \
+         [{piece: the first ruffle, segment: edge_3}]. Ruffles come last: settle the body's \
+         fit, neckline, straps and length first, simulated and checked, then add them (on a \
+         draped dress, command_run simulation.reset first). They follow the dress when it \
+         changes or is reset, laid again from its hem; never delete and add them again.\n\
          Then simulate 15 s, check_garment and one picture to compare with the photo.",
     ),
     (
@@ -270,6 +284,7 @@ mod tests {
                             "dy_cm",
                             "bulge_cm",
                             "hem_2",
+                            "until_settled",
                         ]
                         .contains(&word);
                     assert!(known, "topic {name} names '{word}', which is no tool");

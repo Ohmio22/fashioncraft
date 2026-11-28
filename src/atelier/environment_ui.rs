@@ -6,7 +6,7 @@ use fashioncraft::vbd::{CAPPED_MAX_SUBSTEPS, DEFAULT_MAX_SUBSTEPS, Wind};
 use glam::DVec3;
 
 /// Friction of new documents: a typical value for cotton on skin and on cotton.
-pub(super) const DEFAULT_FRICTION: f64 = 0.3;
+pub(super) const DEFAULT_FRICTION: f64 = fashioncraft::vbd::EDITOR_FRICTION;
 
 /// Time step (s) and solver iterations of each quality preset.
 pub(super) const PRESETS: [(&str, f64, usize, &str); 3] = [
@@ -123,6 +123,15 @@ impl Atelier {
                 CAPPED_MAX_SUBSTEPS
             };
         }
+        prop_row(ui, i18n::tr(ui_lang, "Pause at rest"), |ui| {
+            ui.checkbox(&mut self.prefs.sleep_at_rest, "")
+                .on_hover_text(i18n::tr(
+                    ui_lang,
+                    "Once the cloth has stayed still for half a second, the simulation pauses \
+                     and stops redrawing, sparing the computer; it carries on by itself at the \
+                     next change (an edit, a grab, a pose, a setting)",
+                ));
+        });
         group_title(ui, i18n::tr(ui_lang, "Environment"));
         let feet = self
             .scene
