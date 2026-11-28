@@ -16,6 +16,7 @@ use crate::{
         meshing::MeshingSettings,
         polygon::PolygonPattern,
         template::{Panel, Placement},
+        trims::TrimKind,
     },
     model::Pattern,
 };
@@ -163,6 +164,7 @@ pub fn piece(
         ];
         piece.cut = out_ring(&points, &[true; 4]);
         piece.grain = Some(grain_line(&points, panel.grain_degrees));
+        trim_marks(template, panel, &mut piece);
         return Ok(piece);
     };
     let Outline {
@@ -240,7 +242,26 @@ pub fn piece(
     }
     let material = polygon.outer_points().map_err(fail)?;
     piece.grain = Some(grain_line(&material, panel.grain_degrees));
+    trim_marks(template, panel, &mut piece);
     Ok(piece)
+}
+
+/// The panel's buttons and buttonholes as workshop marks: a button is a drill hole at its
+/// centre (layer 13), a buttonhole an internal line along its slit (layer 8), so the cutting
+/// room marks where each goes. Other trims (zippers, topstitching, piping, objects) are not
+/// cutting marks and stay out of the file.
+fn trim_marks(template: &GarmentTemplate, panel: &Panel, piece: &mut Piece) {
+    for trim in template.trims.iter().filter(|t| t.panel_id == panel.id) {
+        match &trim.kind {
+            TrimKind::Button { center_m, .. } => piece.drill_holes.push(out(*center_m)),
+            TrimKind::Buttonhole { start_m, end_m, .. } => piece.internal.push(Line {
+                points: vec![out(*start_m), out(*end_m)],
+                turns: vec![true, true],
+                closed: false,
+            }),
+            _ => {}
+        }
+    }
 }
 
 /// A grain line through the middle of the outline, 60 % of its extent along the grain.
@@ -345,6 +366,9 @@ pub fn now_utc() -> (String, String) {
 pub struct Converted {
     pub polygon: PolygonPattern,
     pub grain_degrees: f64,
+    /// The straight boundary the file's mirror (fold) line lies on: the piece is a half, cut
+    /// on the fold along it. The piece itself comes in as drawn.
+    pub fold_edge: Option<String>,
     pub size: DVec2,
     pub notes: Vec<String>,
 }
@@ -797,6 +821,16 @@ pub fn convert(piece: &Piece) -> Result<Converted, String> {
             90.
         }
     };
+    let fold_edge = piece.mirror.and_then(|[a, b]| {
+        let found = fold_boundary(&polygon, frame.map(a), frame.map(b));
+        if found.is_none() {
+            notes.push(
+                "The mirror (fold) line lies on no straight boundary of the outline; left out"
+                    .into(),
+            );
+        }
+        found
+    });
     if !piece.drill_holes.is_empty() {
         notes.push(format!(
             "{} drill hole(s) not imported",
@@ -812,8 +846,29 @@ pub fn convert(piece: &Piece) -> Result<Converted, String> {
     Ok(Converted {
         polygon,
         grain_degrees,
+        fold_edge,
         size: hi - lo,
         notes,
+    })
+}
+
+/// How far, metres, a mirror line's ends and a boundary's ends may be apart and still be the
+/// same line.
+const FOLD_TOLERANCE_M: f64 = 0.0005;
+
+/// The straight outline boundary that runs from `a` to `b` (either way), when one does.
+fn fold_boundary(polygon: &PolygonPattern, a: DVec2, b: DVec2) -> Option<String> {
+    let n = polygon.points.len();
+    (0..n).find_map(|i| {
+        let edge = &polygon.edges[i];
+        if polygon.curves.contains_key(edge) {
+            return None;
+        }
+        let (p, q) = (polygon.points[i], polygon.points[(i + 1) % n]);
+        let near = |x: DVec2, from: DVec2, to: DVec2| {
+            super::read::segment_distance(x, from, to) <= FOLD_TOLERANCE_M
+        };
+        (near(p, a, b) && near(q, a, b) && near(a, p, q) && near(b, p, q)).then(|| edge.clone())
     })
 }
 

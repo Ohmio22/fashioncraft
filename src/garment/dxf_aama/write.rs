@@ -3,7 +3,9 @@
 //! Each piece block holds its cut line (layer 1, closed POLYLINE), sew line (14), cutouts
 //! (11) and internal lines (8), a turn point (2) or curve point (3) on every point of those
 //! lines, its notches as points on the cut line (4) carrying depth, opening and angle, its
-//! grain line (7) and its Piece System Text on layer 1. The Style System Text (style, date,
+//! mirror (fold) line (6) when it is cut on the fold, its grain line (7), its drill holes
+//! (13), its Piece System Text on layer 1 and its category and notes on the annotation layer
+//! (15). The Style System Text (style, date,
 //! author, sample size, units and, for ASTM, the version line) is written once in the
 //! drawing. All text is 7-bit ASCII. Sources: `docs/dxf-aama-astm.md`.
 use super::{Dialect, Line, NotchShape, Piece, Ring, Units, layer};
@@ -317,8 +319,16 @@ pub fn write(pieces: &[Piece], options: &WriteOptions) -> Result<Vec<u8>, String
         .any(|p| !p.grade_points.is_empty() || p.grade_reference.is_some())
     {
         layers.push(layer::GRADE_REFERENCE);
-        layers.sort_unstable();
     }
+    // Layers only some files use are declared only by them, so files without them stay as
+    // they were.
+    if pieces.iter().any(|p| p.mirror.is_some()) {
+        layers.push(layer::MIRROR);
+    }
+    if pieces.iter().any(|p| !p.drill_holes.is_empty()) {
+        layers.push(layer::DRILL_HOLES);
+    }
+    layers.sort_unstable();
     if options.dialect == Dialect::Astm {
         layers.extend([
             layer::T_NOTCH,
@@ -411,6 +421,9 @@ pub fn write(pieces: &[Piece], options: &WriteOptions) -> Result<Vec<u8>, String
                 format!("{:.4}", direction.y.atan2(direction.x).to_degrees()),
             );
         }
+        if let Some([a, b]) = piece.mirror {
+            out.line(layer::MIRROR, shift(a), shift(b));
+        }
         if let Some([a, b]) = piece.grain {
             out.line(layer::GRAIN, shift(a), shift(b));
         }
@@ -447,6 +460,9 @@ pub fn write(pieces: &[Piece], options: &WriteOptions) -> Result<Vec<u8>, String
         }
         if !piece.material.is_empty() {
             texts.push((layer::BOUNDARY, format!("Material: {}", piece.material)));
+        }
+        if !piece.category.is_empty() {
+            texts.push((layer::ANNOTATION, format!("Category: {}", piece.category)));
         }
         texts.extend(
             piece

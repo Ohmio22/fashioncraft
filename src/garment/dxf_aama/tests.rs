@@ -101,3 +101,137 @@ fn block_names_are_short_plain_and_unique() {
     assert_eq!(write::block_name("Espalda baja", "", &[]), "ESPALDA_BAJA");
     assert!(write::block_name(&"x".repeat(80), "XXL", &[]).len() <= 31);
 }
+
+/// One square piece block whose texts sit on `text_layer`, inserted once, in millimetres.
+fn piece_with_texts(text_layer: u32, texts: &[&str]) -> String {
+    let mut entities = String::from(
+        "0\nPOLYLINE\n8\n1\n66\n1\n70\n1\n\
+         0\nVERTEX\n8\n1\n10\n0\n20\n0\n0\nVERTEX\n8\n1\n10\n100\n20\n0\n\
+         0\nVERTEX\n8\n1\n10\n100\n20\n100\n0\nVERTEX\n8\n1\n10\n0\n20\n100\n0\nSEQEND\n8\n1\n",
+    );
+    for (k, text) in texts.iter().enumerate() {
+        entities.push_str(&format!(
+            "0\nTEXT\n8\n{text_layer}\n10\n10\n20\n{}\n40\n5\n1\n{text}\n",
+            80 - 8 * k
+        ));
+    }
+    format!(
+        "0\nSECTION\n2\nBLOCKS\n0\nBLOCK\n8\n0\n2\nP\n70\n0\n10\n0\n20\n0\n{entities}0\nENDBLK\n\
+         8\n0\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nTEXT\n8\n1\n10\n0\n20\n0\n40\n5\n1\n\
+         Units: METRIC\n0\nINSERT\n8\n1\n2\nP\n10\n0\n20\n0\n0\nENDSEC\n0\nEOF\n"
+    )
+}
+
+/// Keys on the annotation layer are the piece's own texts: a `Piece Name:` there names the
+/// piece instead of becoming a note, and only the texts that are no key stay notes.
+#[test]
+fn piece_keys_on_the_annotation_layer_are_read_as_keys() {
+    let text = piece_with_texts(
+        layer::ANNOTATION,
+        &[
+            "Piece Name: Manga",
+            "quantity: 1,1",
+            "Size Name: S",
+            "Category: Forro",
+            "Cortar al bies",
+        ],
+    );
+    let file = read(&text, ReadOptions::default()).unwrap();
+    let piece = &file.pieces[0];
+    assert_eq!(piece.name, "Manga");
+    assert_eq!(piece.quantity, Quantity { right: 1, left: 1 });
+    assert_eq!(piece.size, "S");
+    assert_eq!(piece.category, "Forro");
+    assert_eq!(
+        piece.material, "Forro",
+        "a category alone names the material"
+    );
+    assert_eq!(piece.annotations, vec!["Cortar al bies".to_string()]);
+    assert!(file.issues.is_empty(), "{:?}", file.issues);
+}
+
+/// A material and a category are two things: both are kept apart.
+#[test]
+fn material_and_category_stay_apart() {
+    let text = piece_with_texts(
+        layer::BOUNDARY,
+        &[
+            "Piece Name: Cuello",
+            "Material: Popelin",
+            "Category: Entretela",
+        ],
+    );
+    let piece = &read(&text, ReadOptions::default()).unwrap().pieces[0];
+    assert_eq!(piece.material, "Popelin");
+    assert_eq!(piece.category, "Entretela");
+}
+
+/// Mirror line, drill holes, category and notes go out on their layers and come back.
+#[test]
+fn workshop_marks_round_trip_through_the_writer() {
+    let square = Ring {
+        points: vec![
+            DVec2::ZERO,
+            DVec2::new(0.1, 0.),
+            DVec2::new(0.1, 0.2),
+            DVec2::new(0., 0.2),
+        ],
+        turns: vec![true; 4],
+    };
+    let piece = Piece {
+        name: "Delantero".into(),
+        quantity: Quantity { right: 1, left: 0 },
+        material: "Denim".into(),
+        category: "Shell".into(),
+        cut: square,
+        mirror: Some([DVec2::new(0., 0.), DVec2::new(0., 0.2)]),
+        drill_holes: vec![DVec2::new(0.05, 0.05), DVec2::new(0.05, 0.15)],
+        annotations: vec!["Wash cold".into(), "Nap up".into()],
+        ..Default::default()
+    };
+    let bytes = write(
+        std::slice::from_ref(&piece),
+        &WriteOptions {
+            units: Units::Millimetres,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let text = String::from_utf8(bytes).unwrap();
+    // Each mark on its numbered layer, and both layers declared.
+    assert!(text.contains("LINE\n  8\n6\n"));
+    assert_eq!(text.matches("POINT\n  8\n13\n").count(), 2);
+    assert!(text.contains("LAYER\n  2\n6\n"));
+    assert!(text.contains("LAYER\n  2\n13\n"));
+    assert!(text.contains("  8\n15\n 10\n"));
+    let file = read(&text, ReadOptions::default()).unwrap();
+    assert!(file.issues.is_empty(), "{:?}", file.issues);
+    let back = &file.pieces[0];
+    assert_eq!(back.name, "Delantero");
+    assert_eq!(back.category, "Shell");
+    assert_eq!(back.material, "Denim");
+    assert_eq!(back.annotations, piece.annotations);
+    let [a, b] = back.mirror.expect("mirror line");
+    assert!(a.distance(DVec2::ZERO) < 1e-8 && b.distance(DVec2::new(0., 0.2)) < 1e-8);
+    assert_eq!(back.drill_holes.len(), 2);
+    for (x, y) in piece.drill_holes.iter().zip(&back.drill_holes) {
+        assert!(x.distance(*y) < 1e-8, "{x} became {y}");
+    }
+}
+
+/// Without a mirror line or drill holes, the layer table is what it always was.
+#[test]
+fn optional_layers_are_declared_only_when_used() {
+    let piece = Piece {
+        name: "P".into(),
+        cut: Ring {
+            points: vec![DVec2::ZERO, DVec2::new(0.1, 0.), DVec2::new(0., 0.1)],
+            turns: vec![true; 3],
+        },
+        ..Default::default()
+    };
+    let text = String::from_utf8(write(&[piece], &WriteOptions::default()).unwrap()).unwrap();
+    assert!(!text.contains("LAYER\n  2\n6\n"));
+    assert!(!text.contains("LAYER\n  2\n13\n"));
+    assert!(!text.contains("Category:"));
+}

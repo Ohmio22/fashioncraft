@@ -481,6 +481,8 @@ struct Raw {
     /// Grade rule numbers with the point they sit on.
     grades: Vec<super::GradePoint>,
     grade_reference: Option<[DVec2; 2]>,
+    /// The mirror (fold) line, from its first point to its last.
+    mirror: Option<[DVec2; 2]>,
     /// Texts with their layer number, if numbered.
     texts: Vec<(Option<u32>, String)>,
     points: usize,
@@ -507,7 +509,11 @@ impl Raw {
         for g in &mut self.grades {
             g.at = f(g.at);
         }
-        if let Some(line) = &mut self.grade_reference {
+        for line in self
+            .grade_reference
+            .iter_mut()
+            .chain(self.mirror.iter_mut())
+        {
             for p in line {
                 *p = f(*p);
             }
@@ -652,8 +658,18 @@ fn collect(
                     layer: n,
                 });
             }
+            // The first straight mirror line says the piece is cut on the fold along it.
+            (
+                Some(layer::MIRROR),
+                Shape::Path {
+                    points,
+                    closed: false,
+                },
+            ) if raw.mirror.is_none() && points[0].distance(*points.last().unwrap()) > 0. => {
+                raw.mirror = Some([points[0], *points.last().unwrap()]);
+            }
             (Some(layer::MIRROR), _) => {
-                skip("Mirror (fold) lines are not imported; the piece comes in as drawn")
+                skip("Extra or closed mirror (fold) lines are not imported")
             }
             (
                 Some(layer::GRADE_REFERENCE),
@@ -974,13 +990,10 @@ fn piece(mut raw: Raw, scale: f64, tolerance: f64, issues: &mut Issues) -> Optio
         drill_holes: raw.drill,
         grade_points: raw.grades,
         grade_reference: raw.grade_reference,
+        mirror: raw.mirror,
         ..Default::default()
     };
     for (layer, text) in raw.texts {
-        if layer == Some(super::layer::ANNOTATION) {
-            piece.annotations.push(text);
-            continue;
-        }
         // Grade rule numbers (`# 12`) and drill or mirror marks sit on the point they label.
         if let Some(n) = layer.filter(|n| matches!(n, 2..=5 | 13 | 80..=83)) {
             issues.add(
@@ -996,15 +1009,19 @@ fn piece(mut raw: Raw, scale: f64, tolerance: f64, issues: &mut Issues) -> Optio
                 piece.name = value.into()
             }
             Some((key, value)) if key == "SIZE" || key == "SIZE NAME" => piece.size = value.into(),
-            Some((key, value)) if key == "MATERIAL" || key == "CATEGORY" => {
-                piece.material = value.into()
-            }
+            Some((key, value)) if key == "MATERIAL" => piece.material = value.into(),
+            Some((key, value)) if key == "CATEGORY" => piece.category = value.into(),
             Some((key, value)) if key == "QUANTITY" => match Quantity::parse(value) {
                 Some(q) => piece.quantity = q,
                 None => piece.annotations.push(text.clone()),
             },
+            // Annotation (layer 15) and every other text that is no known key: kept to show.
             _ => piece.annotations.push(text),
         }
+    }
+    // A file that names only a category cuts the piece from it.
+    if piece.material.is_empty() {
+        piece.material = piece.category.clone();
     }
     Some(piece)
 }

@@ -14,6 +14,7 @@ use fashioncraft::garment::{
     meshing::MeshingSettings,
     polygon::PolygonPattern,
     presets::{TshirtMeasurements, tshirt},
+    trims::{Trim, TrimKind},
 };
 use glam::{DVec2, DVec3};
 use std::{collections::BTreeMap, path::PathBuf};
@@ -486,10 +487,22 @@ fn handmade_aama_file() {
     );
     assert!(piece.polygon.seam_allowances.is_empty());
     assert!((piece.grain_degrees - 90.).abs() < 1e-9);
+    // Its mirror line runs along its left boundary: a half cut on the fold, kept as drawn.
+    assert!(pocket.mirror.is_some());
+    let fold = piece.fold_edge.as_deref().expect("fold boundary");
+    let k = piece.polygon.edges.iter().position(|e| e == fold).unwrap();
+    let (a, b) = (
+        piece.polygon.points[k],
+        piece.polygon.points[(k + 1) % piece.polygon.points.len()],
+    );
+    assert!(a.x.abs() < 1e-9 && b.x.abs() < 1e-9, "{a} {b}");
 
     let listed = reasons(&file);
+    assert!(
+        !listed.iter().any(|l| l.contains("| 6 |")),
+        "the mirror line is read: {listed:#?}"
+    );
     for expected in [
-        "Bolsillo | 6 | LINE | Mirror (fold) lines are not imported; the piece comes in as drawn | 1",
         "Bolsillo | 8 | SPLINE | SPLINE entities are not part of the apparel layers | 1",
         "Bolsillo | CORTE | LINE | Not on a numbered AAMA/ASTM layer | 1",
     ] {
@@ -576,6 +589,154 @@ fn handmade_astm_file() {
     )
     .unwrap();
     assert_eq!(edit.template.panels.len(), 5);
+}
+
+/// Written by hand: an AAMA file whose piece texts (`Piece Name:`, `Quantity:`, `Category:`)
+/// all sit on the annotation layer 15, with a mirror line, a drill hole and a free note.
+#[test]
+fn handmade_layer_15_file() {
+    let file = load("handmade-layer15-aama.dxf");
+    assert_eq!(file.dialect, Dialect::Aama);
+    assert_eq!(file.style, "Capa quince");
+    assert!(file.issues.is_empty(), "{:#?}", reasons(&file));
+    assert_eq!(file.pieces.len(), 1);
+    let sleeve = &file.pieces[0];
+    assert_eq!(
+        sleeve.name, "Manga",
+        "Piece Name on layer 15 names the piece"
+    );
+    assert_eq!(sleeve.quantity, Quantity { right: 1, left: 1 });
+    assert_eq!(sleeve.size, "S");
+    assert_eq!(sleeve.category, "Forro");
+    assert_eq!(
+        sleeve.annotations,
+        vec!["Cortar con el derecho arriba".to_string()]
+    );
+    assert_eq!(sleeve.drill_holes.len(), 1);
+    let converted = template::convert(sleeve).unwrap();
+    assert!(converted.fold_edge.is_some());
+    assert!(
+        !converted.notes.iter().any(|n| n.contains("Piece Name")),
+        "{:?}",
+        converted.notes
+    );
+    let t = sample();
+    let edit = template::prepare(
+        &t,
+        &file,
+        &[0],
+        &t.fabrics[0].id,
+        MeshingSettings {
+            target_edge_m: 0.03,
+            ..Default::default()
+        },
+        DVec3::new(3., 1.5, 0.),
+    )
+    .unwrap();
+    assert_eq!(edit.template.panels.last().unwrap().name, "Manga");
+}
+
+/// A front with six buttons and a buttonhole: six drill holes on layer 13, inside the cut
+/// line where the buttons are, and the buttonhole as an internal line along its slit.
+#[test]
+fn buttons_and_buttonholes_go_out_as_workshop_marks() {
+    let mut t = sample();
+    let front = t.panels[0].clone();
+    let outline = front.polygon.as_ref().unwrap().outer_points().unwrap();
+    let (lo, hi) = outline.iter().fold(
+        (DVec2::splat(f64::INFINITY), DVec2::splat(f64::NEG_INFINITY)),
+        |(lo, hi), p| (lo.min(*p), hi.max(*p)),
+    );
+    let x = (lo.x + hi.x) * 0.5;
+    let centres: Vec<DVec2> = (0..6)
+        .map(|k| DVec2::new(x, lo.y + (hi.y - lo.y) * (0.3 + 0.1 * k as f64)))
+        .collect();
+    for (k, c) in centres.iter().enumerate() {
+        t.trims.push(Trim {
+            id: format!("button_{k}"),
+            panel_id: front.id.clone(),
+            kind: TrimKind::Button {
+                center_m: *c,
+                diameter_m: 0.012,
+            },
+        });
+    }
+    let (start, end) = (
+        DVec2::new(x - 0.03, centres[0].y),
+        DVec2::new(x - 0.01, centres[0].y),
+    );
+    t.trims.push(Trim {
+        id: "hole_0".into(),
+        panel_id: front.id.clone(),
+        kind: TrimKind::Buttonhole {
+            start_m: start,
+            end_m: end,
+            width_m: 0.004,
+        },
+    });
+    t.compile().unwrap();
+    let text = export(&t, Dialect::Aama, Units::Millimetres);
+    assert_eq!(
+        text.matches(
+            "POINT
+  8
+13
+"
+        )
+        .count(),
+        6
+    );
+    let file = read(&text, ReadOptions::default()).unwrap();
+    assert!(file.issues.is_empty(), "{:#?}", file.issues);
+    let piece = &file.pieces[0];
+    assert_eq!(piece.drill_holes.len(), 6);
+    let cut = &piece.cut.points;
+    let inside = |p: DVec2| {
+        let mut yes = false;
+        for i in 0..cut.len() {
+            let (a, b) = (cut[i], cut[(i + 1) % cut.len()]);
+            if (a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x {
+                yes = !yes;
+            }
+        }
+        yes
+    };
+    assert!(piece.drill_holes.iter().all(|p| inside(*p)));
+    // Back in material coordinates, each drill hole is on its button's centre.
+    let converted = template::convert(piece).unwrap();
+    let material_lo = bounds_min(&outline);
+    let file_lo = piece
+        .sew_line()
+        .points
+        .iter()
+        .fold(DVec2::splat(f64::INFINITY), |lo, p| lo.min(*p));
+    let file_hi_y = piece
+        .sew_line()
+        .points
+        .iter()
+        .fold(f64::NEG_INFINITY, |hi, p| hi.max(p.y));
+    for (c, d) in centres.iter().zip(&piece.drill_holes) {
+        let back = DVec2::new(d.x - file_lo.x, file_hi_y - d.y);
+        assert!(
+            (back - (*c - material_lo)).length() < 2e-5,
+            "{c} came back at {back}"
+        );
+    }
+    assert!(
+        converted
+            .notes
+            .iter()
+            .any(|n| n.contains("6 drill hole(s)"))
+    );
+    // The buttonhole is one more internal line, from its start to its end.
+    let front_lines = t.panels[0].polygon.as_ref().unwrap().lines.len();
+    assert_eq!(converted.polygon.lines.len(), front_lines + 1);
+    let slit = converted.polygon.lines.last().unwrap();
+    assert!((slit.points[0] - (start - material_lo)).length() < 2e-5);
+    assert!((slit.points[1] - (end - material_lo)).length() < 2e-5);
+    // The other pieces carry no marks, and the files without trims are as before
+    // (`sample_files_are_current_and_reopen`).
+    assert!(file.pieces[1].drill_holes.is_empty());
 }
 
 /// The sample garment as FashionCraft writes it, kept in the repository for workshops and
