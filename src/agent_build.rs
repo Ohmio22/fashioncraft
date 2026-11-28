@@ -830,7 +830,7 @@ fn patch_pocket(template: &GarmentTemplate, args: &Value) -> Result<Build, Strin
         done: format!(
             "Patch pocket {pocket} ({:.1} × {:.1} cm) on {} centred at ({:.1}, {:.1}) cm, \
              stitched on three sides along {line}, open at the top. It starts on the piece as \
-             draped now: simulate, then check_garment",
+             draped now: simulate (its answer carries the check)",
             w * 100.,
             h * 100.,
             host.id,
@@ -1020,7 +1020,7 @@ fn band_collar(template: &GarmentTemplate, args: &Value) -> Result<Build, String
         names: vec![(collar.clone(), name)],
         done: format!(
             "Band collar {collar}: {:.1} cm long (the neckline's length) and {:.1} cm tall, \
-             sewn along {}; it starts standing on the neckline. Simulate, then check_garment",
+             sewn along {}; it starts standing on the neckline. Simulate (its answer carries the check)",
             length * 100.,
             height * 100.,
             chain
@@ -1104,8 +1104,8 @@ fn ruffle(template: &GarmentTemplate, args: &Value) -> Result<Build, String> {
         names: vec![(strip.clone(), name)],
         done: format!(
             "Ruffle {strip}: {:.1} cm long ({fullness:.1} times the {:.1} cm it hangs from) and \
-             {:.1} cm deep, gathered onto {}; it starts hanging below them in folds. Simulate, \
-             then check_garment",
+             {:.1} cm deep, gathered onto {}; it starts hanging below them in folds. Simulate \
+             (its answer carries the check)",
             length * 100.,
             along * 100.,
             depth * 100.,
@@ -1268,7 +1268,7 @@ fn placket(template: &GarmentTemplate, args: &Value) -> Result<Build, String> {
         names: vec![(strip.clone(), name)],
         done: format!(
             "Placket {strip}: {:.1} × {:.1} cm, sewn to {}.{edge} and lying on the piece along \
-             it. Add buttons with add_buttons; simulate, then check_garment",
+             it. Add buttons with add_buttons; simulate (its answer carries the check)",
             length * 100.,
             width * 100.,
             host.id
@@ -1517,7 +1517,7 @@ pub fn set_sleeve(
         names: vec![],
         done: format!(
             "Sleeve {} set into the {} armhole: {}{}. It starts wrapped round the arm below the \
-             shoulder. Simulate, then check_garment",
+             shoulder. Simulate (its answer carries the check)",
             sleeve.id,
             if k == 0 { "left" } else { "right" },
             sewn.join("; "),
