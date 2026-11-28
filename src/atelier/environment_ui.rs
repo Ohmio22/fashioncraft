@@ -6,7 +6,7 @@ use fashioncraft::vbd::{CAPPED_MAX_SUBSTEPS, DEFAULT_MAX_SUBSTEPS, Wind};
 use glam::DVec3;
 
 /// Friction of new documents: a typical value for cotton on skin and on cotton.
-pub(super) const DEFAULT_FRICTION: f64 = 0.3;
+pub(super) const DEFAULT_FRICTION: f64 = fashioncraft::vbd::EDITOR_FRICTION;
 
 /// Time step (s) and solver iterations of each quality preset.
 pub(super) const PRESETS: [(&str, f64, usize, &str); 3] = [

@@ -3,7 +3,7 @@
 use fashioncraft::{
     avatar::SurfaceMesh,
     avatar_rig::Rig,
-    avatar_shape::{BodyMeasurements, measure, reshape},
+    avatar_shape::{BodyMeasurements, girth_heights, measure, reshape, torso_girth},
     garment::arrangement::load_sidecar,
 };
 use glam::DVec3;
@@ -87,4 +87,20 @@ fn reshaping_lands_on_the_asked_measurements() {
         ..now
     };
     assert!(reshape(&body, &joints, &bad).is_err());
+}
+
+#[test]
+fn the_girths_are_taken_at_heights_a_garment_can_be_placed_at() {
+    // A skirt drafted from the waist girth is placed at the height it was measured at: below
+    // it the body is wider and the skirt would not fit there.
+    let (body, joints) = mannequin();
+    let m = measure(&body, &joints).unwrap();
+    let [bust, waist, hip] = girth_heights(&body, &joints).unwrap();
+    assert!(bust > waist && waist > hip, "{bust} {waist} {hip}");
+    assert!(waist >= joints["joint-spine-3"].y, "{waist}");
+    let at = |y| torso_girth(&body, &joints, y).unwrap().unwrap();
+    assert!((at(waist) - m.waist_m).abs() < 1e-12);
+    assert!((at(hip) - m.hip_m).abs() < 1e-12);
+    // The waist is the narrowest girth: lower down, where the low spine is, it is wider.
+    assert!(at(joints["joint-spine-3"].y + 0.01) > m.waist_m + 0.02);
 }

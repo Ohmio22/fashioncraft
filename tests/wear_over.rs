@@ -182,9 +182,10 @@ fn a_shirt_with_set_in_sleeves_added_over_a_skirt_closes_like_the_shirt_alone() 
     })
     .unwrap();
     let both = agent_build::applied(&skirt, &build).unwrap();
+    // The skirt's pieces start wrapped round the hips too: both keep their wraps.
     assert_eq!(
         both.panel_wraps.len(),
-        shirt.panel_wraps.len(),
+        skirt.panel_wraps.len() + shirt.panel_wraps.len(),
         "the sleeves keep their wrap"
     );
 

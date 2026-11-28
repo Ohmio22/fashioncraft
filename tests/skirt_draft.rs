@@ -82,3 +82,45 @@ fn impossible_skirts_are_refused() {
         assert!(skirt(&bad, 2).is_err(), "{bad:?}");
     }
 }
+
+#[test]
+fn the_pieces_start_wrapped_round_the_hips_with_their_sides_close() {
+    // Laid flat in front of and behind the body, the pieces fell past the hips before their
+    // seams closed. They start wrapped round the hips instead, the front from the front and
+    // the back from the back, their sides a few centimetres apart.
+    let t = skirt(&SkirtMeasurements::default(), 2).unwrap();
+    assert_eq!(t.panel_wraps.len(), 2);
+    assert!(t.panel_wraps["front"].radius_m > 0. && t.panel_wraps["back"].radius_m < 0.);
+    let garment = t.compile().unwrap();
+    let x = &garment.initial_state.x;
+    let panel = |id: &str| {
+        let k = t.panels.iter().position(|p| p.id == id).unwrap();
+        garment.panels[k].vertices.clone()
+    };
+    let (front, back) = (panel("front"), panel("back"));
+    // Each piece wraps half the body: its middle is far forward (or back), its sides level
+    // with the body's centre.
+    let z = |r: std::ops::Range<usize>| {
+        r.map(|i| x[i].z)
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), z| {
+                (lo.min(z), hi.max(z))
+            })
+    };
+    let (front_lo, front_hi) = z(front.clone());
+    let (back_lo, back_hi) = z(back.clone());
+    assert!(front_hi - front_lo > 0.12, "{front_lo} {front_hi}");
+    assert!(back_hi - back_lo > 0.12, "{back_lo} {back_hi}");
+    assert!(
+        front_lo < back_hi + 0.06,
+        "the sides meet: {front_lo} {back_hi}"
+    );
+    // The closest front and back points along each side seam are a few centimetres apart,
+    // where they were half a metre apart.
+    let nearest = |a: &std::ops::Range<usize>, b: &std::ops::Range<usize>| {
+        a.clone()
+            .flat_map(|i| b.clone().map(move |j| (i, j)))
+            .map(|(i, j)| x[i].distance(x[j]))
+            .fold(f64::INFINITY, f64::min)
+    };
+    assert!(nearest(&front, &back) < 0.08, "{}", nearest(&front, &back));
+}

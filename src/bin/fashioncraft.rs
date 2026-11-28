@@ -165,8 +165,11 @@ fn start(source: Option<PathBuf>) -> Result<(), String> {
         None => FittingProject::empty(assets.join(MANNEQUIN)),
     };
     let home = source.is_none() && !demo;
+    // The editor's friction, as every other new document has it: with none, a skirt that the
+    // first project drafted slid down the body and never came to rest.
     project.simulation.get_or_insert_with(|| VbdSettings {
         dt: 1. / 60.,
+        friction: fashioncraft::vbd::EDITOR_FRICTION,
         ..Default::default()
     });
     let scene = project.compile()?;

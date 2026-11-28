@@ -142,6 +142,26 @@ pub fn measure(
     })
 }
 
+/// The torso's girth at height `y`, metres, as [`measure`] takes it: the cross-section nearest
+/// the spine.
+pub fn torso_girth(
+    surface: &SurfaceMesh,
+    landmarks: &BTreeMap<String, DVec3>,
+    y: f64,
+) -> Result<Option<f64>, String> {
+    let pelvis = joint(landmarks, "joint-pelvis")?;
+    Ok(girth(surface, DVec2::new(pelvis.x, pelvis.z), y))
+}
+
+/// Heights the bust, waist and hip girths of [`measure`] are taken at, metres, in that order.
+pub fn girth_heights(
+    surface: &SurfaceMesh,
+    landmarks: &BTreeMap<String, DVec3>,
+) -> Result<[f64; 3], String> {
+    let (l, _) = levels(surface, landmarks)?;
+    Ok([l.bust, l.waist, l.hip])
+}
+
 fn bounds(surface: &SurfaceMesh) -> (DVec3, DVec3) {
     surface.vertices.iter().fold(
         (DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY)),
