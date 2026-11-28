@@ -279,8 +279,8 @@ pub struct Body {
     /// The torso's girth by height, (y, girth), every 2 cm from the hip to below the
     /// shoulders.
     pub torso: Vec<(f64, f64)>,
-    /// How far the torso reaches in front and behind (z) between waist and shoulders, arms
-    /// left out: a bodice starts just clear of it.
+    /// How far the torso reaches in front and behind (z) from below the hip to the
+    /// shoulders, arms left out: a bodice (a top's down to the hip) starts just clear of it.
     pub torso_z: [f64; 2],
 }
 
@@ -312,7 +312,7 @@ impl Body {
         let torso_z = surface
             .vertices
             .iter()
-            .filter(|v| v.y > waist_y && v.y < top && v.x.abs() < arm_x)
+            .filter(|v| v.y > hip_y - 0.05 && v.y < top && v.x.abs() < arm_x)
             .fold([f64::NEG_INFINITY, f64::INFINITY], |[f, b], v| {
                 [f.max(v.z), b.min(v.z)]
             });
@@ -427,12 +427,15 @@ const LAYER_GAP: f64 = 0.012;
 /// How far in front of and behind the torso a bodice starts.
 const BODICE_CLEARANCE: f64 = 0.03;
 
-/// Where the bodice's front and back start (z): just clear of the torso, so straps sewn at
-/// the shoulder are long enough to reach over it as they close (from FRONT_Z and BACK_Z the
-/// straps of a small body met beside the arms), and never further out than those.
-fn bodice_z(body: &Body) -> (f64, f64) {
+/// Where the bodice's front and back start (z). Narrow straps start just clear of the torso,
+/// so the pair sewn at the shoulder is long enough to reach over it as it closes: from
+/// FRONT_Z and BACK_Z the straps of a 161 cm body met beside the arms and the dress slid
+/// down. Anything else starts there, as draft_garment's dress: a close bodice wraps round
+/// the body best from further out (a tight strapless top started close jammed open).
+fn bodice_z(body: &Body, straps: Straps) -> (f64, f64) {
     let [front, back] = body.torso_z;
-    if front.is_finite() && back.is_finite() {
+    let narrow = matches!(straps, Straps::Spaghetti | Straps::Halter);
+    if narrow && front.is_finite() && back.is_finite() {
         (
             (front + BODICE_CLEARANCE).min(FRONT_Z),
             (back - BODICE_CLEARANCE).max(BACK_Z),
@@ -1086,7 +1089,7 @@ fn bodice_pieces(
     hem_y: Option<f64>,
 ) -> Result<(), String> {
     let origin = |z: f64| DVec3::new(0., body.shoulder_y, z);
-    let (front_z, back_z) = bodice_z(body);
+    let (front_z, back_z) = bodice_z(body, spec.straps);
     let ruched = matches!(bodice, Bodice::Ruched | Bodice::Crossed) && ruching > 1.;
     for front in [true, false] {
         let (mut right, underarm) = top_right(spec, b, front)?;
@@ -1359,7 +1362,7 @@ fn crossed_fronts(
     let first = over[0].at;
     let under = mirror_path(&over, first);
     let origin = |z: f64| DVec3::new(0., body.shoulder_y, z);
-    let (front_z, _) = bodice_z(body);
+    let (front_z, _) = bodice_z(body, spec.straps);
     // Over: the wearer's left front (pattern right), a layer out.
     let mut a = Piece::new(
         "bodice-front-right",
