@@ -2049,6 +2049,22 @@ mod tests {
         .unwrap()
     }
 
+    fn bench() -> Vec<(String, GarmentSpec)> {
+        let text = include_str!("../evals/garment-specs/bench.json");
+        let v: Value = serde_json::from_str(text).unwrap();
+        v["specs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| {
+                (
+                    c["id"].as_str().unwrap().to_owned(),
+                    serde_json::from_value(c["spec"].clone()).unwrap(),
+                )
+            })
+            .collect()
+    }
+
     fn spec(v: Value) -> GarmentSpec {
         serde_json::from_value(v).unwrap()
     }
@@ -2269,5 +2285,13 @@ mod tests {
             Some(&vertices),
         );
         assert!(built.is_ok(), "{:?}", built.err());
+    }
+
+    #[test]
+    fn every_bench_spec_compiles() {
+        let body = mannequin();
+        for (id, spec) in bench() {
+            compile(&spec, &body, None).unwrap_or_else(|e| panic!("{id}: {e}"));
+        }
     }
 }
