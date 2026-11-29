@@ -231,7 +231,10 @@ impl Atelier {
             &detail,
             self.prefs.workspace.mode == ViewMode::Garment,
             true,
-            i18n::tr(ui_lang, view_controls::hint_3d(self.authoring.tool)),
+            i18n::tr(
+                ui_lang,
+                view_controls::hint_3d(self.authoring.tool, self.prefs.navigation),
+            ),
             ui_lang,
         );
         if header.expand {
@@ -513,47 +516,69 @@ impl Atelier {
         self.authoring.selection.garment_rect = Some(rect);
         self.display_overlay(&ctx, rect);
         if !self.authoring.radial.blocked && !self.quick.blocked {
-            self.sewing_wheel(&response);
-            if response.secondary_clicked()
-                && !self.authoring.board.gesture_active()
-                && self.authoring.drag.is_none()
+            if self.prefs.navigation == settings::NavigationMode::Mouse {
+                self.sewing_wheel(&response);
+            }
+            if !ctx.input(|i| i.pointer.primary_down() && i.focused) {
+                self.alt_orbit_3d = false;
+            }
+            let alt_down =
+                ctx.input(|i| i.modifiers.alt && !i.modifiers.command && !i.modifiers.ctrl);
+            if self.prefs.navigation == settings::NavigationMode::Trackpad
+                && alt_down
+                && !self.alt_orbit_3d
                 && self.grab.is_none()
-                && let Some(at) = response.interact_pointer_pos()
+                && self.authoring.drag.is_none()
+                && ((response.is_pointer_button_down_on()
+                    && ctx.input(|i| i.pointer.primary_pressed()))
+                    || response.drag_started_by(egui::PointerButton::Primary))
             {
-                self.authoring.radial.open(&ctx, at);
+                self.alt_orbit_3d = true;
             }
-            if self.authoring.eyedropper {
-                // The eyedropper takes the next click; nothing else reacts meanwhile.
-                self.eyedropper_interaction(&ctx, &response, rect);
-            } else if self.trace_pen_interaction(&ctx, &response, rect) {
-                // The 3D pen takes clicks on the body while it is out.
-            } else if self.measure3d_interaction(&ctx, &response, rect) {
-                // So does measuring.
-            } else if self.ik_interaction(&response, rect) {
-                // A hand or foot of the pose being edited is being dragged.
-            } else if self.trim_place_3d(&response, rect) {
-                // A trim waiting for its place takes the click on the cloth.
-            } else if self.texture_edit_3d(&response, rect) {
-                // Moving a texture takes drags on the cloth.
-            } else if self.style_line_interaction(&response, rect) {
-                // A style-line tool takes the drags on the garment's edges.
-            } else if self.mesh_select_interaction(&response, rect) {
-                // A select-mesh tool takes the clicks on the cloth.
-            } else if self.graphic_3d_interaction(&response, rect) {
-                // A graphic waiting for its place takes the click on the cloth.
-            } else if self.arrangement_point_interaction(&response, rect) {
-                // A click on an arrangement point placed the selected piece.
-            } else {
-                if self.authoring.tool == Tool::Grab {
-                    if self.authoring.pin_tool.enabled {
-                        self.pin_interaction(&response, rect);
-                    } else {
-                        self.pick_and_drag(&response, rect);
-                    }
+            if !self.alt_orbit_3d {
+                if response.secondary_clicked()
+                    && !self.authoring.board.gesture_active()
+                    && self.authoring.drag.is_none()
+                    && self.grab.is_none()
+                    && let Some(at) = response.interact_pointer_pos()
+                {
+                    self.authoring.radial.open(&ctx, at);
                 }
-                self.place_interaction(&response, rect);
-                self.edge_interaction(&response, rect);
+                if self.authoring.eyedropper {
+                    // The eyedropper takes the next click; nothing else reacts meanwhile.
+                    self.eyedropper_interaction(&ctx, &response, rect);
+                } else if self.trace_pen_interaction(&ctx, &response, rect) {
+                    // The 3D pen takes clicks on the body while it is out.
+                } else if self.measure3d_interaction(&ctx, &response, rect) {
+                    // So does measuring.
+                } else if self.ik_interaction(&response, rect) {
+                    // A hand or foot of the pose being edited is being dragged.
+                } else if self.trim_place_3d(&response, rect) {
+                    // A trim waiting for its place takes the click on the cloth.
+                } else if self.texture_edit_3d(&response, rect) {
+                    // Moving a texture takes drags on the cloth.
+                } else if self.style_line_interaction(&response, rect) {
+                    // A style-line tool takes the drags on the garment's edges.
+                } else if self.mesh_select_interaction(&response, rect) {
+                    // A select-mesh tool takes the clicks on the cloth.
+                } else if self.graphic_3d_interaction(&response, rect) {
+                    // A graphic waiting for its place takes the click on the cloth.
+                } else if self.arrangement_point_interaction(&response, rect) {
+                    // A click on an arrangement point placed the selected piece.
+                } else {
+                    if self.authoring.tool == Tool::Grab {
+                        if self.authoring.pin_tool.enabled {
+                            self.pin_interaction(&response, rect);
+                        } else {
+                            self.pick_and_drag(&response, rect);
+                        }
+                    }
+                    self.place_interaction(&response, rect);
+                    self.edge_interaction(&response, rect);
+                }
             }
+        } else {
+            self.alt_orbit_3d = false;
         }
         self.smoke_grabbed |= self.grab.is_some();
         if self.drag_test && self.smoke_point.is_none() {
@@ -578,7 +603,15 @@ impl Atelier {
             ));
         }
         if !self.authoring.radial.blocked && !self.quick.blocked {
-            self.camera.garment_interact(&response);
+            if self.alt_orbit_3d {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+            }
+            view_controls::garment_interact(
+                &mut self.camera,
+                &response,
+                self.prefs.navigation,
+                &mut self.alt_orbit_3d,
+            );
         }
         let size = rect.size() * ctx.pixels_per_point();
         // The photoreal render takes its scene from this frame when it needs one.
@@ -599,7 +632,9 @@ impl Atelier {
             }
         }
         if !self.clean_view {
-            self.issue_brush(ui, &response, rect);
+            if !self.alt_orbit_3d {
+                self.issue_brush(ui, &response, rect);
+            }
             // The technical view is a clean sketch: no coloured edge and seam annotations.
             if !display.schematic {
                 self.paint_edges_3d(ui, rect);

@@ -2067,6 +2067,9 @@ fn spanish(text: &str) -> Option<&'static str> {
         "Right-click for tools · middle-drag to pan · wheel to zoom" => {
             "Clic derecho para herramientas · arrastre central para desplazar · rueda para ampliar"
         }
+        "Right-click for tools · two-finger scroll to pan · pinch or Cmd/Ctrl+scroll to zoom" => {
+            "Clic derecho para herramientas · dos dedos para desplazar · pellizco o Cmd/Ctrl+rueda para ampliar"
+        }
         "Ruler origin moved · double-click the corner to reset it" => {
             "Origen de la regla movido · doble clic en la esquina para restablecerlo"
         }
@@ -2281,6 +2284,33 @@ fn spanish(text: &str) -> Option<&'static str> {
         }
         "Alt + left drag: rotate · middle or right drag: pan · wheel: zoom toward the cursor · [ and ]: rotate 15° · Home: reset view" => {
             "Alt + arrastre izquierdo: girar · arrastre central o derecho: desplazar · rueda: ampliar hacia el cursor · [ y ]: girar 15° · Inicio: restablecer vista"
+        }
+        "Two-finger scroll: pan · pinch or Cmd/Ctrl+scroll: zoom · Alt + left drag: rotate · [ and ]: rotate 15° · Home: reset view" => {
+            "Dos dedos: desplazar · pellizco o Cmd/Ctrl+rueda: ampliar · Alt + arrastre izquierdo: girar · [ y ]: girar 15° · Inicio: restablecer vista"
+        }
+        "Paint visible faces · Shift: erase · two-finger scroll or Option/Alt+drag: orbit · Shift+scroll: pan · pinch/Cmd+scroll: zoom" => {
+            "Pinta caras visibles · Mayús: borrar · dos dedos u Opción/Alt+arrastre: orbitar · Mayús+desplazamiento: desplazar · pellizco/Cmd+rueda: ampliar"
+        }
+        "G: move · R: rotate · X/Y/Z rings · Shift: 15° · Esc: cancel · two-finger scroll or Option/Alt+drag: orbit · Shift+scroll: pan · pinch/Cmd+scroll: zoom" => {
+            "G: mover · R: girar · anillos X/Y/Z · Mayús: 15° · Esc: cancelar · dos dedos u Opción/Alt+arrastre: orbitar · Mayús+desplazamiento: desplazar · pellizco/Cmd+rueda: ampliar"
+        }
+        "Click boundaries to sew · two-finger scroll or Option/Alt+drag: orbit · Shift+scroll: pan · pinch/Cmd+scroll: zoom" => {
+            "Haz clic en bordes para coser · dos dedos u Opción/Alt+arrastre: orbitar · Mayús+desplazamiento: desplazar · pellizco/Cmd+rueda: ampliar"
+        }
+        "Left: grab the fabric · two-finger scroll or Option/Alt+drag: orbit · Shift+scroll: pan · pinch/Cmd+scroll: zoom" => {
+            "Izquierdo: agarrar el tejido · dos dedos u Opción/Alt+arrastre: orbitar · Mayús+desplazamiento: desplazar · pellizco/Cmd+rueda: ampliar"
+        }
+        "Graphics are moved on the 2D board · two-finger scroll or Option/Alt+drag: orbit · Shift+scroll: pan · pinch/Cmd+scroll: zoom" => {
+            "Los gráficos se mueven en el tablero 2D · dos dedos u Opción/Alt+arrastre: orbitar · Mayús+desplazamiento: desplazar · pellizco/Cmd+rueda: ampliar"
+        }
+        "Select a boundary · two-finger scroll or Option/Alt+drag: orbit · Shift+scroll: pan · pinch/Cmd+scroll: zoom" => {
+            "Selecciona un borde · dos dedos u Opción/Alt+arrastre: orbitar · Mayús+desplazamiento: desplazar · pellizco/Cmd+rueda: ampliar"
+        }
+        "Navigation" => "Navegación",
+        "Trackpad" => "Panel táctil",
+        "Mouse" => "Ratón",
+        "Trackpad: two-finger pan (2D) or orbit (3D), Shift+scroll pans 3D, pinch or Cmd/Ctrl+scroll zooms, Option/Alt+drag orbits 3D. Mouse: wheel zooms, middle or right drag pans or orbits." => {
+            "Panel táctil: dos dedos desplazan (2D) u orbitan (3D), Mayús+desplazamiento desplaza 3D, pellizco o Cmd/Ctrl+rueda amplía, Opción/Alt+arrastre orbita 3D. Ratón: la rueda amplía, arrastre central o derecho desplaza u orbita."
         }
         "Box" => "Recuadro",
         "Clipboard" => "Portapapeles",

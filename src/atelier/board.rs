@@ -1071,7 +1071,14 @@ impl Atelier {
             Tool::Graphic => {
                 "Drag a graphic to move it · its corners scale it · its top handle turns it (Shift: 15°) · Delete removes it"
             }
-            _ => "Right-click for tools · middle-drag to pan · wheel to zoom",
+            _ => match self.prefs.navigation {
+                super::settings::NavigationMode::Mouse => {
+                    "Right-click for tools · middle-drag to pan · wheel to zoom"
+                }
+                super::settings::NavigationMode::Trackpad => {
+                    "Right-click for tools · two-finger scroll to pan · pinch or Cmd/Ctrl+scroll to zoom"
+                }
+            },
         }
     }
 
@@ -1174,17 +1181,12 @@ impl Atelier {
             self.fit_freehand_preview();
         }
         if !self.authoring.board.freehand.drawing {
-            if response.dragged_by(egui::PointerButton::Middle) {
-                self.authoring.board.pan_by(ui.input(|i| i.pointer.delta()));
-            }
-            if let Some(pos) = response.hover_pos() {
-                let scroll = ui.input(|i| i.smooth_scroll_delta.y);
-                if scroll != 0. {
-                    self.authoring
-                        .board
-                        .zoom_at(rect, pos, (f64::from(scroll) * 0.002).exp());
-                }
-            }
+            super::view_controls::board_interact(
+                &mut self.authoring.board,
+                rect,
+                response,
+                self.prefs.navigation,
+            );
         }
         self.authoring.board.hover_snap = None;
         self.authoring.board.insert_hint = None;
@@ -2194,7 +2196,10 @@ impl Atelier {
             &detail,
             self.prefs.workspace.mode == super::layout::ViewMode::Patterns,
             false,
-            super::i18n::tr(ui_lang, super::view_controls::HINT_2D_VIEW),
+            super::i18n::tr(
+                ui_lang,
+                super::view_controls::hint_2d_view(self.prefs.navigation),
+            ),
             ui_lang,
         );
         if header.expand {
@@ -2273,7 +2278,7 @@ impl Atelier {
             self.guide_display_controls(ui);
             self.media_controls(ui);
             ui.separator();
-            super::view_controls::board_bar(ui, &mut self.authoring.board);
+            super::view_controls::board_bar(ui, &mut self.authoring.board, self.prefs.navigation);
                 });
         });
         self.window_tools(ui, false);
@@ -2395,20 +2400,13 @@ impl Atelier {
             self.paint_board(ui, rect, &response);
             return;
         }
-        if response.dragged_by(egui::PointerButton::Middle)
-            || response.dragged_by(egui::PointerButton::Secondary)
-        {
-            self.authoring.board.pan_by(ui.input(|i| i.pointer.delta()));
-        }
         self.sewing_wheel(&response);
-        if let Some(pos) = response.hover_pos() {
-            let zoom = ui.input(|i| i.smooth_scroll_delta.y);
-            if zoom != 0. {
-                self.authoring
-                    .board
-                    .zoom_at(rect, pos, (f64::from(zoom) * 0.002).exp());
-            }
-        }
+        super::view_controls::board_interact(
+            &mut self.authoring.board,
+            rect,
+            &response,
+            self.prefs.navigation,
+        );
         if self.trim_place_board(rect, &response)
             || self.texture_edit_board(rect, &response)
             || self.steam_interaction(rect, &response)
