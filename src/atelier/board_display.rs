@@ -1,6 +1,7 @@
 //! Pattern display overlays for the 2D board: piece names, outline segment lengths, the grid and
 //! the avatar's front silhouette. Everything here is presentation only: it reads the template and
 //! the collider surface and never writes a material coordinate, a placement or the history.
+use eframe::egui::Color32;
 use fashioncraft::{
     authoring,
     avatar::SurfaceMesh,
@@ -30,49 +31,101 @@ pub(super) struct PatternDisplay {
     /// Distances to the piece outline from the cursor (internal-line tool) and from the
     /// selected internal line.
     pub(super) measurements: bool,
-    /// A white drafting sheet with tinted pieces instead of the neutral grey board with
-    /// white pieces.
-    pub(super) white_sheet: bool,
+    /// The board surface: the dark Graphite board (default) or Paper, a light cutting-table
+    /// sheet. Only the 2D canvas changes; menus and panels keep the application theme. Saved
+    /// under its historical name so older preference files keep their choice.
+    #[serde(rename = "white_sheet")]
+    pub(super) paper: bool,
     /// Each piece's grain line, with an arrow at each end.
     pub(super) grain: bool,
 }
 
-/// The board's colours: background, grid lines, piece fill, selected and locked fills,
-/// and the avatar silhouette.
+/// The board's colours for one surface: background, the three grid levels, piece fills and
+/// the avatar silhouette.
 pub(super) struct BoardColors {
-    pub(super) background: eframe::egui::Color32,
-    pub(super) grid: eframe::egui::Color32,
-    pub(super) piece: eframe::egui::Color32,
-    pub(super) selected: eframe::egui::Color32,
-    pub(super) locked: eframe::egui::Color32,
-    pub(super) silhouette: eframe::egui::Color32,
+    pub(super) background: Color32,
+    /// Grid lines from the finest visible level (10 mm) to the major one (100 mm).
+    pub(super) grid: [Color32; 3],
+    pub(super) piece: Color32,
+    pub(super) selected: Color32,
+    pub(super) locked: Color32,
+    /// Opaque: the silhouette's front and back triangles overlap.
+    pub(super) silhouette: Color32,
+    /// Secondary text and marks drawn straight on the board: scale bar, size readout.
+    pub(super) muted: Color32,
+}
+
+/// Graphite board: the sunken board tone of the dark interface.
+const GRAPHITE: Color32 = Color32::from_rgb(0x1f, 0x20, 0x23);
+/// Paper board: a warm cutting-table sheet.
+const PAPER: Color32 = Color32::from_rgb(0xf4, 0xf1, 0xea);
+
+/// `rgb` at `alpha` (0–1), unmultiplied.
+const fn tint(r: u8, g: u8, b: u8, alpha: f32) -> Color32 {
+    Color32::from_rgba_unmultiplied_const(r, g, b, (alpha * 255. + 0.5) as u8)
 }
 
 impl PatternDisplay {
     pub(super) fn colors(&self) -> BoardColors {
-        use eframe::egui::Color32;
-        if self.white_sheet {
+        if self.paper {
+            // Blue-grey ruling, as printed pattern paper.
             BoardColors {
-                background: Color32::from_rgb(0xFA, 0xFA, 0xFB),
-                grid: Color32::from_gray(0xDC),
-                piece: Color32::from_rgb(0xE9, 0xEC, 0xF1),
-                selected: Color32::from_rgb(0xC9, 0xDF, 0xF5),
-                locked: Color32::from_rgb(0xF3, 0xF4, 0xF6),
-                silhouette: Color32::from_rgb(0xE4, 0xE2, 0xDD),
+                background: PAPER,
+                grid: [
+                    tint(34, 74, 120, 0.085),
+                    tint(34, 74, 120, 0.19),
+                    tint(34, 74, 120, 0.34),
+                ],
+                piece: tint(255, 254, 250, 0.78),
+                selected: tint(0xdd, 0x2c, 0xce, 0.09),
+                locked: tint(255, 254, 250, 0.4),
+                silhouette: Color32::from_rgb(0xe6, 0xe1, 0xd6),
+                muted: Color32::from_rgb(0x4b, 0x4e, 0x57),
             }
         } else {
-            // A neutral grey drafting board: white pieces stand out, the selected one warms
-            // to the accent.
             BoardColors {
-                background: Color32::from_gray(0xC6),
-                grid: Color32::from_gray(0xB8),
-                piece: Color32::WHITE,
-                selected: Color32::from_rgb(0xFF, 0xEC, 0xCC),
-                locked: Color32::from_gray(0xDA),
-                silhouette: Color32::from_gray(0xD2),
+                background: GRAPHITE,
+                grid: [
+                    tint(255, 255, 255, 0.03),
+                    tint(255, 255, 255, 0.06),
+                    tint(255, 255, 255, 0.095),
+                ],
+                piece: tint(226, 219, 206, 0.075),
+                selected: tint(0xdd, 0x2c, 0xce, 0.075),
+                locked: tint(226, 219, 206, 0.035),
+                silhouette: Color32::from_rgb(0x29, 0x2a, 0x2e),
+                muted: Color32::from_rgb(0xa4, 0xa6, 0xad),
             }
         }
     }
+}
+
+/// Grid spacing never closer than this on screen, pixels: finer levels fade out instead.
+pub(super) const GRID_MIN_PX: f64 = 6.;
+
+/// The metric grid's levels at a zoom, finest first, in metres: 10, 50 and 100 mm while each
+/// is at least [`GRID_MIN_PX`] apart, giving way to 500 mm and 1 m when zoomed far out. At most
+/// three levels; each one divides the next.
+pub(super) fn grid_levels(pixels_per_metre: f32) -> Vec<f64> {
+    [0.01, 0.05, 0.1, 0.5, 1.]
+        .into_iter()
+        .filter(|step| step * f64::from(pixels_per_metre) >= GRID_MIN_PX)
+        .take(3)
+        .collect()
+}
+
+/// Which colour a grid line `k` steps of `levels[0]` from the origin takes, as an index into
+/// [`BoardColors::grid`]: 2 for the coarsest visible level, then 1 and 0, so the major line
+/// always reads strongest whatever the zoom.
+pub(super) fn grid_tier(k: i64, levels: &[f64]) -> usize {
+    let Some(&fine) = levels.first() else {
+        return 2;
+    };
+    let level = levels
+        .iter()
+        .rposition(|step| k.rem_euclid((step / fine).round().max(1.) as i64) == 0)
+        .unwrap_or(0);
+    2 - (levels.len() - 1 - level).min(2)
 }
 
 impl Default for PatternDisplay {
@@ -86,7 +139,7 @@ impl Default for PatternDisplay {
             guides: true,
             ruler_unit: Default::default(),
             measurements: true,
-            white_sheet: false,
+            paper: false,
             grain: true,
         }
     }
@@ -308,6 +361,58 @@ mod tests {
         // Zoomed in to 600 px/m the same segment is 87 px long and gets its label.
         assert!(label_fits(0.1456, 600., 48.));
         assert!(!label_fits(f64::NAN, 600., 48.));
+    }
+
+    #[test]
+    fn the_grid_keeps_10_50_100_mm_while_they_fit_and_coarsens_when_zoomed_out() {
+        // 1000 px/m: 10 mm lines are 10 px apart, so all three metric levels show.
+        assert_eq!(grid_levels(1000.), vec![0.01, 0.05, 0.1]);
+        // 200 px/m: 10 mm would be 2 px apart and gives way.
+        assert_eq!(grid_levels(200.), vec![0.05, 0.1, 0.5]);
+        // The board's widest zoom still has a grid.
+        assert_eq!(grid_levels(40.), vec![0.5, 1.]);
+        for scale in [40., 120., 400., 2400.] {
+            let levels = grid_levels(scale);
+            assert!(!levels.is_empty() && levels.len() <= 3);
+            for step in &levels {
+                assert!(step * f64::from(scale) >= GRID_MIN_PX, "{scale}: {step}");
+            }
+            for pair in levels.windows(2) {
+                let ratio = pair[1] / pair[0];
+                assert!((ratio - ratio.round()).abs() < 1e-9, "{levels:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn grid_lines_take_the_tier_of_the_coarsest_level_through_them() {
+        let levels = [0.01, 0.05, 0.1];
+        // Every 100 mm is major, every 50 mm mid, the rest fine, on both sides of zero.
+        for (k, tier) in [(0, 2), (10, 2), (-20, 2), (5, 1), (-15, 1), (3, 0), (-7, 0)] {
+            assert_eq!(grid_tier(k, &levels), tier, "line {k}");
+        }
+        // Zoomed out to two levels, the coarser one still reads as major.
+        assert_eq!(grid_tier(2, &[0.5, 1.]), 2);
+        assert_eq!(grid_tier(1, &[0.5, 1.]), 1);
+    }
+
+    #[test]
+    fn graphite_is_the_default_board_and_paper_loads_from_older_preferences() {
+        let display = PatternDisplay::default();
+        assert!(!display.paper);
+        assert_eq!(display.colors().background, GRAPHITE);
+        // Files saved with the light sheet on open on Paper.
+        let old: PatternDisplay = serde_json::from_str(r#"{"white_sheet": true}"#).unwrap();
+        assert!(old.paper);
+        assert_eq!(old.colors().background, PAPER);
+        let saved = serde_json::to_string(&old).unwrap();
+        assert!(saved.contains(r#""white_sheet":true"#), "{saved}");
+        // Pieces are translucent on both surfaces, never a flat opaque fill.
+        for paper in [false, true] {
+            let colors = PatternDisplay { paper, ..display }.colors();
+            assert!(colors.piece.a() < 255 && colors.selected.a() < 255);
+            assert_eq!(colors.silhouette.a(), 255);
+        }
     }
 
     #[test]

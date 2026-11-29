@@ -524,18 +524,31 @@ impl Atelier {
         }
         let board = &self.authoring.board;
         let r = ruler_rects(rect);
-        let fill = Color32::from_rgb(0xEE, 0xEF, 0xF2);
-        let ink = Color32::from_gray(0x55);
+        // The rulers follow the board surface: a panel strip on Graphite, the cutting table's
+        // edge on Paper.
+        let (fill, ink, edge) = if display.paper {
+            (
+                Color32::from_rgb(0xEB, 0xE7, 0xDE),
+                Color32::from_rgb(0x55, 0x58, 0x5F),
+                Color32::from_rgba_unmultiplied(20, 21, 25, 56),
+            )
+        } else {
+            (
+                Color32::from_rgb(0x26, 0x27, 0x2B),
+                Color32::from_rgb(0xA4, 0xA6, 0xAD),
+                Color32::from_white_alpha(20),
+            )
+        };
         for strip in [r.top, r.left, r.corner] {
             painter.rect_filled(strip, 0., fill);
         }
         painter.line_segment(
             [r.top.left_bottom(), r.top.right_bottom()],
-            Stroke::new(1., Color32::from_gray(0xC8)),
+            Stroke::new(1., edge),
         );
         painter.line_segment(
             [r.left.right_top(), r.left.right_bottom()],
-            Stroke::new(1., Color32::from_gray(0xC8)),
+            Stroke::new(1., edge),
         );
         let per_metre = unit.per_metre();
         let pixels_per_unit = f64::from(board.scale) / per_metre;

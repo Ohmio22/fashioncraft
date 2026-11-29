@@ -1598,11 +1598,17 @@ impl Atelier {
             ui.checkbox(&mut display.lengths, i18n::tr(ui_lang, "Segment lengths"))
                 .on_hover_text(i18n::tr(ui_lang, "Rest length of every outline segment, in millimetres"));
             ui.checkbox(&mut display.grid, i18n::tr(ui_lang, "Grid"));
-            ui.checkbox(&mut display.white_sheet, i18n::tr(ui_lang, "White sheet"))
-                .on_hover_text(i18n::tr(
-                    ui_lang,
-                    "A white drafting sheet with tinted pieces instead of the grey board with white pieces",
-                ));
+            // The board surface: only the 2D canvas changes, the panels keep the theme.
+            ui.horizontal(|ui| {
+                ui.label(i18n::tr(ui_lang, "Board"));
+                ui.selectable_value(&mut display.paper, false, i18n::tr(ui_lang, "Graphite"))
+                    .on_hover_text(i18n::tr(ui_lang, "The dark drafting board"));
+                ui.selectable_value(&mut display.paper, true, i18n::tr(ui_lang, "Paper / cutting table"))
+                    .on_hover_text(i18n::tr(
+                        ui_lang,
+                        "A light cutting-table sheet for the 2D board only; menus and panels stay as they are",
+                    ));
+            });
             ui.checkbox(&mut display.measurements, i18n::tr(ui_lang, "2D measurements")).on_hover_text(
                 i18n::tr(ui_lang, "Distances to the outline from the cursor while drawing an internal line, and from the selected internal line"),
             );
@@ -3017,8 +3023,8 @@ impl Atelier {
         }
         let mut smoke_targets: Vec<(String, egui::Pos2)> = vec![];
         let painter = ui.painter().with_clip_rect(rect);
-        // The pattern board is a drafting board (neutral grey, or a white sheet); the 3D
-        // window has its own studio backdrop, so the two do not share a background colour.
+        // The pattern board is a drafting surface (the dark Graphite board or a Paper cutting
+        // sheet); the 3D window has its own studio backdrop, so the two do not share a colour.
         let colors = self.prefs.pattern_display.colors();
         painter.rect_filled(rect, 0., colors.background);
         // Back to front: silhouette, then the tracing image (its opacity lets the body show
@@ -3030,35 +3036,34 @@ impl Atelier {
         let graphic_textures = self.graphic_textures(ui.ctx());
         let board = &self.authoring.board;
         let display = self.prefs.pattern_display;
-        let spacing = if board.scale < 140. { 0.25 } else { 0.05 };
         let lo = board.world(rect, rect.min);
         let hi = board.world(rect, rect.max);
         if display.grid {
-            // Two levels, as pattern paper: fine lines, and every fifth one firmer.
-            let line = |k: i32| {
-                if k.rem_euclid(5) == 0 {
-                    Stroke::new(0.7, colors.grid)
-                } else {
-                    Stroke::new(0.5, colors.grid.gamma_multiply(0.55))
+            // A metric grid in three levels, 10, 50 and 100 mm, as pattern paper: the finer
+            // levels give way when they would crowd the screen.
+            let levels = super::board_display::grid_levels(board.scale);
+            if let Some(&spacing) = levels.first() {
+                let line = |k: i64| {
+                    Stroke::new(1., colors.grid[super::board_display::grid_tier(k, &levels)])
+                };
+                for k in (lo.x / spacing).floor() as i64..=(hi.x / spacing).ceil() as i64 {
+                    painter.line_segment(
+                        [
+                            board.screen(rect, DVec2::new(k as f64 * spacing, lo.y)),
+                            board.screen(rect, DVec2::new(k as f64 * spacing, hi.y)),
+                        ],
+                        line(k),
+                    );
                 }
-            };
-            for k in (lo.x / spacing).floor() as i32..=(hi.x / spacing).ceil() as i32 {
-                painter.line_segment(
-                    [
-                        board.screen(rect, DVec2::new(k as f64 * spacing, lo.y)),
-                        board.screen(rect, DVec2::new(k as f64 * spacing, hi.y)),
-                    ],
-                    line(k),
-                );
-            }
-            for k in (lo.y / spacing).floor() as i32..=(hi.y / spacing).ceil() as i32 {
-                painter.line_segment(
-                    [
-                        board.screen(rect, DVec2::new(lo.x, k as f64 * spacing)),
-                        board.screen(rect, DVec2::new(hi.x, k as f64 * spacing)),
-                    ],
-                    line(k),
-                );
+                for k in (lo.y / spacing).floor() as i64..=(hi.y / spacing).ceil() as i64 {
+                    painter.line_segment(
+                        [
+                            board.screen(rect, DVec2::new(lo.x, k as f64 * spacing)),
+                            board.screen(rect, DVec2::new(hi.x, k as f64 * spacing)),
+                        ],
+                        line(k),
+                    );
+                }
             }
         }
         if !self.authoring.replace {
@@ -3442,9 +3447,9 @@ impl Atelier {
                         // Small and quiet, dark enough for the light board: the pieces are
                         // what matters. The chosen one's name takes FashionCraft's colour.
                         if selected {
-                            Color32::from_rgb(0xa0, 0x12, 0x8f)
+                            Color32::from_rgb(0xdd, 0x2c, 0xce)
                         } else {
-                            Color32::from_rgb(0x55, 0x57, 0x5d)
+                            colors.muted
                         },
                     );
                 }
@@ -3577,7 +3582,7 @@ impl Atelier {
         {
             // A scale bar of a round length about 80 points long, as on a drawing, instead of
             // the grid's numbers.
-            let ink = Color32::from_rgb(0x55, 0x57, 0x5d);
+            let ink = colors.muted;
             let mm = [10., 20., 50., 100., 200., 500., 1000., 2000.]
                 .into_iter()
                 .min_by(|a: &f64, b: &f64| {

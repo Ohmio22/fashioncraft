@@ -2558,7 +2558,13 @@ fn spanish(text: &str) -> Option<&'static str> {
         "2D patterns" => "Patrones 2D",
         "Skin" => "Piel",
         "Grey" => "Gris",
-        "White sheet" => "Hoja blanca",
+        "Board" => "Tablero",
+        "Graphite" => "Grafito",
+        "The dark drafting board" => "El tablero de trazado oscuro",
+        "Paper / cutting table" => "Papel / mesa de corte",
+        "A light cutting-table sheet for the 2D board only; menus and panels stay as they are" => {
+            "Una hoja clara de mesa de corte solo para el tablero 2D; menús y paneles no cambian"
+        }
         "Pattern information" => "Información del patrón",
         "Mesh" => "Malla",
         "pin" => "alfiler",
@@ -2593,9 +2599,6 @@ fn spanish(text: &str) -> Option<&'static str> {
         "Rulers and guides" => "Reglas y guías",
         "Snap to" => "Ajustar a",
         "Lock in 2D" => "Bloquear en 2D",
-        "A white drafting sheet with tinted pieces instead of the grey board with white pieces" => {
-            "Una hoja blanca con piezas tintadas en vez del tablero gris con piezas blancas"
-        }
         "Full-speed falls" => "Caídas a toda velocidad",
         "Pause at rest" => "Pausar en reposo",
         "Tool names under the icons" => "Nombres bajo los iconos",

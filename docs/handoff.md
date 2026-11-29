@@ -18,6 +18,13 @@ The 2D board draws every piece's grain line with an arrow at each end, turned wi
 (`board_display::board_grain_line`, the export's `markings::grain_line`; toggle **Grain lines**
 in the view settings). The 1:1 PDF does not draw grain lines yet.
 
+## 2D board visual redesign — 28 November 2026
+
+The 2D canvas has two surfaces, Graphite (default) and Paper / cutting table
+(`PatternDisplay::paper`, saved as `white_sheet`; colours in `PatternDisplay::colors`). Only the
+board changes; panels keep the theme. The grid is metric in three levels, 10/50/100 mm, thinning
+out with zoom (`board_display::grid_levels`, `grid_tier`); the rulers follow the surface.
+
 ## Vicu, the Assistant's mascot — 28 November 2026
 
 `src/atelier/vicu.rs` draws the Assistant's vicuña (artwork in `assets/branding/vicu/`, see its
