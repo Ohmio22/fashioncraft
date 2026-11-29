@@ -3,10 +3,14 @@
 use crate::{
     garment::{
         CompiledGarment, GarmentTemplate, curves,
+        grading::apply as apply_grading,
         markings::{self, Notch},
         meshing::MeshingSettings,
         polygon::PolygonPattern,
-        seam::{BoundaryRef, SeamSpec},
+        seam::{
+            BoundaryRef, SeamSpec,
+            rewrite::{self, Piece},
+        },
         template::{Fabric, FabricProperties, Panel, Placement},
     },
     model::{Pattern, State},
@@ -17,6 +21,7 @@ pub mod clipboard;
 pub mod constructions;
 mod geometry;
 mod linked;
+mod sewn_edit;
 mod topology;
 use crate::garment::shapes::{BooleanOp, MirrorAxis, Primitive};
 
@@ -186,7 +191,10 @@ pub enum Command {
     },
     /// Insert one contour point on a named boundary at a material arclength in
     /// metres from its first endpoint. The first half keeps the boundary name;
-    /// the second half receives a deterministic derived name.
+    /// the second half receives a deterministic derived name. Seams on the boundary
+    /// become chains over both halves with the same sewn length; notches keep their
+    /// arclength, a target length is shared in proportion and grade rules give the
+    /// new point the growth of the boundary there.
     SplitBoundary {
         panel: String,
         edge: String,
@@ -2234,6 +2242,23 @@ pub fn suggested_curve_ratio(
         .as_ref()
         .ok_or("This panel has no editable contour")?;
     crate::garment::curvefit::suggest_ratio(polygon, |e| kept.iter().any(|k| k == e), tolerance_m)
+}
+
+/// Where a notch rule goes when its notch moved: the notch on `old_edge` at the rule's place
+/// (within the grading's match tolerance), as recorded `(old at, new edge, new at)`.
+fn moved_notch(
+    moved: &[(f64, String, f64)],
+    old_edge: &str,
+    edge: &str,
+    at: f64,
+) -> Option<(String, f64)> {
+    if edge != old_edge {
+        return None;
+    }
+    moved
+        .iter()
+        .find(|(old, _, _)| (old - at).abs() <= crate::garment::grading::NOTCH_MATCH)
+        .map(|(_, e, new)| (e.clone(), *new))
 }
 
 fn seam_uses(template: &GarmentTemplate, panel: &str, edge: &str) -> bool {
@@ -4291,23 +4316,7 @@ pub fn apply(source: &GarmentTemplate, command: Command) -> Result<Edit, String>
             if !at_m.is_finite() || at_m <= 0. {
                 return Err("Insert position must be a positive finite length".into());
             }
-            if seam_uses(&template, &panel, &edge) {
-                return Err(
-                    "This boundary belongs to a seam; delete the seam before splitting it".into(),
-                );
-            }
-            if template
-                .panels
-                .iter()
-                .find(|p| p.id == panel)
-                .and_then(|p| p.polygon.as_ref())
-                .is_some_and(|polygon| polygon.target_lengths.contains_key(&edge))
-            {
-                return Err(
-                    "This boundary has a target length; clear the target before splitting it"
-                        .into(),
-                );
-            }
+            let sewn = seam_uses(&template, &panel, &edge);
             // The split re-anchors the outline: fix every board origin first, so a piece laid
             // out automatically does not jump to the board's origin.
             freeze_layouts(&mut template);
@@ -4316,11 +4325,12 @@ pub fn apply(source: &GarmentTemplate, command: Command) -> Result<Edit, String>
                 .iter_mut()
                 .find(|p| p.id == panel)
                 .ok_or("Panel not found")?;
-            let index = {
-                let polygon = p
-                    .polygon
-                    .as_mut()
-                    .ok_or("This panel has no editable contour")?;
+            let before = p
+                .polygon
+                .clone()
+                .ok_or("This panel has no editable contour")?;
+            let (index, name, current, left_len, right_len, parameter, curved, moved_notches) = {
+                let polygon = p.polygon.as_mut().expect("cloned above");
                 let index = polygon
                     .edges
                     .iter()
@@ -4344,18 +4354,28 @@ pub fn apply(source: &GarmentTemplate, command: Command) -> Result<Edit, String>
                 let a = polygon.points[index];
                 let b = polygon.points[(index + 1) % count];
                 let controls = polygon.curves.get(&edge).copied();
-                let (point, first, second) = match controls {
+                let (point, first, second, parameter) = match controls {
                     // Any cubic parameter splits the outline exactly; the point
                     // is placed at the requested material arclength.
                     Some([c1, c2]) => {
                         let cubic = [a, c1, c2, b];
                         let parameter = parameter_at_arclength(cubic, at_m)?;
-                        let (left, right) = split_cubic(cubic, parameter);
-                        (left[3], [left[1], left[2]], [right[1], right[2]])
+                        let (mut left, mut right) = split_cubic(cubic, parameter);
+                        // The halves are flattened separately, which moves their sampled
+                        // length by up to some hundredths of a millimetre. On a sewn curve,
+                        // nudge one half's outer handle (the joint keeps its tangent) until
+                        // both add up to the sewn length again.
+                        if sewn {
+                            (left, right) = sewn_edit::match_split_length(left, right, current)
+                                .ok_or(
+                                    "This curve cannot be split there without changing its sewn length; split it a little further along",
+                                )?;
+                        }
+                        (left[3], [left[1], left[2]], [right[1], right[2]], parameter)
                     }
                     None => {
                         let t = at_m / current;
-                        (a.lerp(b, t), [DVec2::ZERO; 2], [DVec2::ZERO; 2])
+                        (a.lerp(b, t), [DVec2::ZERO; 2], [DVec2::ZERO; 2], t)
                     }
                 };
                 polygon.points.insert(index + 1, point);
@@ -4371,21 +4391,23 @@ pub fn apply(source: &GarmentTemplate, command: Command) -> Result<Edit, String>
                 if let Some(width) = polygon.seam_allowances.get(&edge).copied() {
                     polygon.seam_allowances.insert(name.clone(), width);
                 }
+                // The halves' actual sampled lengths, not the requested split length, so a
+                // curved-edge notch keeps its material arclength position.
+                let left_len = edge_length(polygon, &edge)?;
+                let right_len = edge_length(polygon, &name)?;
+                let mut moved_notches = vec![];
                 if let Some(notches) = polygon.notches.remove(&edge) {
-                    // The split point is exact on a cubic, but the two halves are
-                    // sampled as separate boundaries. Use their actual sampled
-                    // lengths, not the requested split length, so a curved-edge
-                    // notch keeps its material arclength position.
-                    let left_len = edge_length(polygon, &edge)?;
-                    let right_len = edge_length(polygon, &name)?;
                     let (mut left, mut right) = (Vec::new(), Vec::new());
                     for mut notch in notches {
+                        let old = notch.at;
                         let along = notch.at * current;
-                        if along < at_m {
+                        if along < left_len {
                             notch.at = along / left_len;
+                            moved_notches.push((old, edge.clone(), notch.at));
                             left.push(notch);
                         } else {
-                            notch.at = (along - at_m) / right_len;
+                            notch.at = (along - left_len) / right_len;
+                            moved_notches.push((old, name.clone(), notch.at));
                             right.push(notch);
                         }
                     }
@@ -4395,9 +4417,64 @@ pub fn apply(source: &GarmentTemplate, command: Command) -> Result<Edit, String>
                         }
                     }
                 }
-                index + 1
+                // A required length of the whole boundary is shared between the halves in
+                // proportion to their lengths: their sum is the same specification.
+                if let Some(target) = polygon.target_lengths.remove(&edge) {
+                    let whole = left_len + right_len;
+                    polygon
+                        .target_lengths
+                        .insert(edge.clone(), target * left_len / whole);
+                    polygon
+                        .target_lengths
+                        .insert(name.clone(), target * right_len / whole);
+                }
+                (
+                    index + 1,
+                    name,
+                    current,
+                    left_len,
+                    right_len,
+                    parameter,
+                    controls.is_some(),
+                    moved_notches,
+                )
             };
             normalize(p);
+            if sewn {
+                // Each seam on the boundary sews the same material, now on two boundaries.
+                let f = left_len / current;
+                let pieces = [
+                    Piece::to([0., f], &edge, [0., 1.]),
+                    Piece::to([f, 1.], &name, [0., 1.]),
+                ];
+                let done = rewrite::remap_boundary(
+                    &mut template.seams,
+                    &panel,
+                    &edge,
+                    &pieces,
+                    &|r| sewn_edit::ref_length(source, r),
+                    &sewn_edit::part_id,
+                )?;
+                sewn_edit::carry_seam_data(&mut template, &done)?;
+            }
+            if let Some(grading) = template.grading.as_mut() {
+                apply_grading::rules_after_split(
+                    grading, &panel, &before, &edge, &name, parameter, curved,
+                )?;
+                apply_grading::remap_notch_rules(grading, &panel, |e, at| {
+                    moved_notch(&moved_notches, &edge, e, at).or_else(|| {
+                        (e == edge).then(|| {
+                            let along = at * current;
+                            if along < left_len {
+                                (edge.clone(), along / left_len)
+                            } else {
+                                (name.clone(), (along - left_len) / right_len)
+                            }
+                        })
+                    })
+                });
+            }
+            sewn_edit::split_measurements(&mut template, &panel, &edge, &name);
             selected = Some(panel);
             new_point = Some(index);
         }
