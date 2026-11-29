@@ -935,6 +935,35 @@ fn paint_padlock(painter: &egui::Painter, at: egui::Pos2, ink: Color32) {
     painter.add(egui::Shape::line(path, Stroke::new(1.4, ink)));
 }
 
+/// Width of the docked right-edge display icon rail beside the 2D board, in pixels.
+const BOARD_RAIL_WIDTH: f32 = 38.;
+/// Height of the docked 1-line active-tool status bar below the 2D board, in pixels.
+const BOARD_STATUS_HEIGHT: f32 = 26.;
+
+/// Splits the available 2D pane below the tool bar into `(canvas, right_rail, bottom_status)`
+/// so display controls and tool status never float over the pattern pieces.
+fn split_board_chrome(outer: egui::Rect) -> (egui::Rect, egui::Rect, egui::Rect) {
+    let has_status = outer.height() > BOARD_STATUS_HEIGHT + 40.;
+    let status_top = if has_status {
+        outer.bottom() - BOARD_STATUS_HEIGHT
+    } else {
+        outer.bottom()
+    };
+    let status = egui::Rect::from_min_max(egui::pos2(outer.left(), status_top), outer.max);
+    let has_rail = outer.width() > BOARD_RAIL_WIDTH + 60.;
+    let rail_left = if has_rail {
+        outer.right() - BOARD_RAIL_WIDTH
+    } else {
+        outer.right()
+    };
+    let rail = egui::Rect::from_min_max(
+        egui::pos2(rail_left, outer.top()),
+        egui::pos2(outer.right(), status_top),
+    );
+    let canvas = egui::Rect::from_min_max(outer.min, egui::pos2(rail_left, status_top));
+    (canvas, rail, status)
+}
+
 /// Material-space extent of a piece's drawn outline. The pattern box can be larger: it also
 /// holds the Bézier handles, which may stick out past the curve.
 pub(super) fn outline_bounds(panel: &Panel) -> (DVec2, DVec2) {
@@ -1368,33 +1397,63 @@ impl Atelier {
         }
     }
 
-    /// The active tool strip at the top of the board: the tool's glyph in fuchsia, its name,
-    /// its key and what it does, and under them what the modifier keys do with it.
-    fn paint_active_tool(
-        &self,
-        painter: &egui::Painter,
-        rect: egui::Rect,
-        colors: &super::board_display::BoardColors,
-    ) {
+    /// Docked 1-line status bar along the bottom of the 2D pane: active tool glyph in fuchsia,
+    /// its name, shortcut key, concise hint, and right-aligned modifier hints. Sits outside
+    /// the drawing canvas so nothing floats over the pattern pieces.
+    fn paint_active_tool_bar(&self, ui: &egui::Ui, bar: egui::Rect) {
+        if bar.height() < 16. || bar.width() < 80. {
+            return;
+        }
+        let visuals = ui.visuals();
+        let painter = ui.painter_at(bar);
+        let border = visuals.widgets.noninteractive.bg_stroke.color;
+        painter.rect_filled(bar, 0., visuals.panel_fill);
+        painter.line_segment([bar.left_top(), bar.right_top()], Stroke::new(1., border));
         let Some((icon, label, keys)) = self.active_tool_2d() else {
             return;
         };
         let ui_lang = self.prefs.language;
         let mac = cfg!(target_os = "macos");
-        let room = (rect.width() - 220.).max(120.);
+        let ink = Color32::from_rgb(0xe8, 0xe8, 0xea);
+        let muted = Color32::from_rgb(0x9a, 0x9c, 0xa5);
+        let accent = self.prefs.pattern_display.colors().selection;
+        let chip_fill = Color32::from_rgb(0x2e, 0x2f, 0x35);
+        let y = bar.center().y;
+
+        let chip_width = |g: &std::sync::Arc<egui::Galley>| (g.size().x + 8.).max(17.);
+        let paint_chip = |left_x: f32, g: std::sync::Arc<egui::Galley>| {
+            let w = chip_width(&g);
+            let r = egui::Rect::from_min_size(egui::pos2(left_x, y - 8.5), Vec2::new(w, 17.));
+            painter.rect_filled(r, 3., chip_fill);
+            painter.rect_stroke(r, 3., Stroke::new(1., border), egui::StrokeKind::Inside);
+            painter.galley(r.center() - g.size() * 0.5, g, ink);
+            r.right()
+        };
+
+        // Left: icon, tool name and shortcut key.
+        let mut x = bar.left() + 10.;
+        super::icons::glyph(
+            &painter,
+            egui::Rect::from_center_size(egui::pos2(x + 7., y), Vec2::splat(14.)),
+            icon,
+            accent,
+            1.4,
+        );
+        x += 20.;
         let name = painter.layout_no_wrap(
             i18n::tr(ui_lang, label).to_owned(),
-            egui::FontId::proportional(12.),
-            colors.label,
+            egui::FontId::proportional(11.5),
+            ink,
         );
-        let key = (!keys.is_empty())
-            .then(|| painter.layout_no_wrap(keys, egui::FontId::monospace(10.), colors.label));
-        let mut hint = egui::text::LayoutJob::single_section(
-            i18n::tr(ui_lang, self.board_hint()).to_owned(),
-            egui::TextFormat::simple(egui::FontId::proportional(11.), colors.muted),
-        );
-        hint.wrap = egui::text::TextWrapping::truncate_at_width(room * 0.6);
-        let hint = painter.layout_job(hint);
+        let name_w = name.size().x;
+        painter.galley(egui::pos2(x, y - name.size().y * 0.5), name, ink);
+        x += name_w + 6.;
+        if !keys.is_empty() {
+            let key_g = painter.layout_no_wrap(keys, egui::FontId::monospace(9.5), ink);
+            x = paint_chip(x, key_g) + 8.;
+        }
+
+        // Right: modifier key hints that fit comfortably without colliding with the tool name.
         let drafting = !self.authoring.draft.is_empty();
         let modifiers: Vec<_> = super::window_tools::tool_modifiers(self.authoring.tool, drafting)
             .into_iter()
@@ -1402,88 +1461,55 @@ impl Atelier {
                 (
                     painter.layout_no_wrap(
                         super::window_tools::modifier_key(k, mac).to_owned(),
-                        egui::FontId::monospace(10.),
-                        colors.label,
+                        egui::FontId::monospace(9.5),
+                        ink,
                     ),
                     painter.layout_no_wrap(
                         i18n::tr(ui_lang, text).to_owned(),
-                        egui::FontId::proportional(11.),
-                        colors.muted,
+                        egui::FontId::proportional(10.5),
+                        muted,
                     ),
                 )
             })
             .collect();
-        let chip_width = |g: &std::sync::Arc<egui::Galley>| (g.size().x + 8.).max(18.);
-        let first = 16.
-            + 8.
-            + name.size().x
-            + key.as_ref().map_or(0., |k| 6. + chip_width(k))
-            + 10.
-            + hint.size().x;
-        let second: f32 = modifiers
-            .iter()
-            .map(|(k, t)| chip_width(k) + 5. + t.size().x + 12.)
-            .sum();
-        let width = first.max(second - 12.) + 24.;
-        let height = if modifiers.is_empty() { 30. } else { 54. };
-        let top = rect.top()
-            + 10.
-            + if self.prefs.pattern_display.rulers && self.rulers_active() {
-                18.
-            } else {
-                0.
-            };
-        let strip = egui::Rect::from_min_size(
-            egui::pos2(rect.center().x - width * 0.5, top),
-            Vec2::new(width, height),
-        );
-        painter.rect_filled(strip, 5., colors.pill_fill);
-        painter.rect_stroke(
-            strip,
-            5.,
-            Stroke::new(1., colors.pill_stroke),
-            egui::StrokeKind::Inside,
-        );
-        let chip = |at: egui::Pos2, g: std::sync::Arc<egui::Galley>| {
-            let r = egui::Rect::from_min_size(
-                egui::pos2(at.x, at.y - 9.),
-                Vec2::new(chip_width(&g), 18.),
-            );
-            painter.rect_filled(r, 3., colors.background);
-            painter.rect_stroke(
-                r,
-                3.,
-                Stroke::new(1., colors.pill_stroke),
-                egui::StrokeKind::Inside,
-            );
-            painter.galley(r.center() - g.size() * 0.5, g, colors.label);
-            r.right()
-        };
-        let mut x = strip.left() + 12.;
-        let y = strip.top() + 15.;
-        super::icons::glyph(
-            painter,
-            egui::Rect::from_center_size(egui::pos2(x + 8., y), Vec2::splat(16.)),
-            icon,
-            colors.selection,
-            1.5,
-        );
-        x += 24.;
-        let name_width = name.size().x;
-        painter.galley(egui::pos2(x, y - name.size().y * 0.5), name, colors.label);
-        x += name_width + 6.;
-        if let Some(key) = key {
-            x = chip(egui::pos2(x, y), key);
+        let mut right_edge = bar.right() - 10.;
+        let min_left_guard = x + 12.;
+        // Place modifiers right-to-left, dropping trailing ones only on very narrow panes.
+        let mut placed = Vec::with_capacity(modifiers.len());
+        let mut total_mod_w = 0.;
+        for (k, t) in modifiers {
+            let item_w =
+                chip_width(&k) + 4. + t.size().x + if placed.is_empty() { 0. } else { 10. };
+            if right_edge - (total_mod_w + item_w) < min_left_guard {
+                break;
+            }
+            total_mod_w += item_w;
+            placed.push((k, t));
         }
-        x += 10.;
-        painter.galley(egui::pos2(x, y - hint.size().y * 0.5), hint, colors.muted);
-        let mut x = strip.left() + 12.;
-        let y = strip.top() + 39.;
-        for (key, text) in modifiers {
-            x = chip(egui::pos2(x, y), key) + 5.;
-            let w = text.size().x;
-            painter.galley(egui::pos2(x, y - text.size().y * 0.5), text, colors.muted);
-            x += w + 12.;
+        if !placed.is_empty() {
+            let mut mx = right_edge - total_mod_w;
+            right_edge = mx - 12.;
+            for (i, (k, t)) in placed.into_iter().enumerate() {
+                if i > 0 {
+                    mx += 10.;
+                }
+                mx = paint_chip(mx, k) + 4.;
+                let tw = t.size().x;
+                painter.galley(egui::pos2(mx, y - t.size().y * 0.5), t, muted);
+                mx += tw;
+            }
+        }
+
+        // Middle: concise hint truncated cleanly in whatever horizontal room remains.
+        let hint_room = right_edge - x;
+        if hint_room > 48. {
+            let mut hint = egui::text::LayoutJob::single_section(
+                i18n::tr(ui_lang, self.board_hint()).to_owned(),
+                egui::TextFormat::simple(egui::FontId::proportional(11.), muted),
+            );
+            hint.wrap = egui::text::TextWrapping::truncate_at_width(hint_room);
+            let hint = painter.layout_job(hint);
+            painter.galley(egui::pos2(x, y - hint.size().y * 0.5), hint, muted);
         }
     }
 
@@ -2251,11 +2277,15 @@ impl Atelier {
                 });
         });
         self.window_tools(ui, false);
-        // What the tool needs right now floats at the bottom of the board instead of pushing
-        // it down.
-        let pane = ui.max_rect();
+        let (outer, _) = ui.allocate_exact_size(
+            ui.available_size().max(Vec2::splat(1.)),
+            egui::Sense::hover(),
+        );
+        let (rect, rail_rect, status_rect) = split_board_chrome(outer);
+        // What the tool needs right now floats at the bottom of the board canvas (above the
+        // docked status bar and left of the right icon rail) instead of pushing it down.
         let ctx = ui.ctx().clone();
-        super::workspace::floating_capsule(&ctx, "board-capsule", pane, |ui| {
+        super::workspace::floating_capsule(&ctx, "board-capsule", rect, |ui| {
             if self.authoring.tool == Tool::Draw && self.authoring.board.freehand.enabled {
                 self.freehand_controls(ui);
             }
@@ -2307,10 +2337,6 @@ impl Atelier {
             self.guide_toolbar(ui);
             self.grading_size_bar(ui);
         });
-        let (rect, _) = ui.allocate_exact_size(
-            ui.available_size().max(Vec2::splat(1.)),
-            egui::Sense::hover(),
-        );
         // A trace may reveal contextual controls above the canvas mid-gesture.
         // Keep pointer ownership independent of the surrounding widget count.
         let response = ui.interact(
@@ -2319,7 +2345,8 @@ impl Atelier {
             egui::Sense::click_and_drag(),
         );
         self.authoring.board.media.last_rect = Some(rect);
-        self.board_display_overlay(&ctx, rect);
+        self.board_display_rail(ui, &ctx, rail_rect);
+        self.paint_active_tool_bar(ui, status_rect);
         self.drive_board_capture(ui.ctx());
         if !self.authoring.board.fitted {
             self.fit_board(rect);
@@ -4744,7 +4771,6 @@ impl Atelier {
         // A board capture shows the drawing, not where the pointer happens to hover.
         if !self.authoring.board.media.capturing() {
             self.paint_drafting(&painter, rect, response);
-            self.paint_active_tool(&painter, rect, &colors);
         }
         self.paint_sewing_ranges(ui, rect, false);
     }
@@ -5860,5 +5886,20 @@ mod tests {
         assert!(!authoring.replace);
         assert!(authoring.draft.is_empty());
         assert!(authoring.tangents.is_empty());
+    }
+
+    #[test]
+    fn board_chrome_partitions_canvas_rail_and_status_without_overlap() {
+        for (w, h) in [(420., 400.), (560., 600.), (1200., 800.)] {
+            let outer = canvas(w, h);
+            let (board, rail, status) = split_board_chrome(outer);
+            assert!((rail.width() - BOARD_RAIL_WIDTH).abs() < 1e-4);
+            assert!((status.height() - BOARD_STATUS_HEIGHT).abs() < 1e-4);
+            assert!((board.right() - rail.left()).abs() < 1e-4);
+            assert!((board.bottom() - status.top()).abs() < 1e-4);
+            assert!((rail.bottom() - status.top()).abs() < 1e-4);
+            assert!((board.width() + rail.width() - outer.width()).abs() < 1e-4);
+            assert!((board.height() + status.height() - outer.height()).abs() < 1e-4);
+        }
     }
 }

@@ -894,16 +894,49 @@ impl Atelier {
         }
     }
 
-    /// The same capsules for the 2D pattern view: pattern information, the board, rulers and
-    /// guides, snapping and locking. `rect` is the board canvas; the capsules clear the rulers
-    /// when those are shown.
-    pub(super) fn board_display_overlay(&mut self, ctx: &egui::Context, rect: egui::Rect) {
-        let inset = if self.rulers_active() { 18. + 8. } else { 10. };
-        self.display_capsules(
-            ctx,
-            "board_display_overlay",
-            rect.min + egui::vec2(inset, inset),
-            &BOARD_DISPLAY_GROUPS,
+    /// Vertical icon rail docked to the right edge of the 2D pattern board: pattern
+    /// information, board surface, rulers and guides, snapping and locking. Sitting outside
+    /// the canvas keeps the whole drawing surface unobstructed.
+    pub(super) fn board_display_rail(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        rail: egui::Rect,
+    ) {
+        if rail.width() < 20. || rail.height() < 20. {
+            return;
+        }
+        let visuals = ui.visuals().clone();
+        let painter = ui.painter();
+        painter.rect_filled(rail, 0., visuals.panel_fill);
+        painter.line_segment(
+            [rail.left_top(), rail.left_bottom()],
+            egui::Stroke::new(1., visuals.widgets.noninteractive.bg_stroke.color),
+        );
+        let inner = rail.shrink2(egui::vec2(4., 8.));
+        let ui_lang = self.prefs.language;
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(inner)
+                .layout(egui::Layout::top_down(egui::Align::Center)),
+            |ui| {
+                ui.spacing_mut().item_spacing.y = 4.;
+                for (gi, group) in BOARD_DISPLAY_GROUPS.iter().enumerate() {
+                    if gi > 0 {
+                        ui.add_space(3.);
+                        let (sep, _) =
+                            ui.allocate_exact_size(egui::vec2(22., 1.), egui::Sense::hover());
+                        ui.painter().line_segment(
+                            [sep.left_center(), sep.right_center()],
+                            egui::Stroke::new(1., visuals.widgets.noninteractive.bg_stroke.color),
+                        );
+                        ui.add_space(3.);
+                    }
+                    for menu in group.iter() {
+                        self.display_menu(ui, ctx, menu, ui_lang);
+                    }
+                }
+            },
         );
     }
 
