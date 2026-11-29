@@ -213,6 +213,12 @@ pub fn report(template: &GarmentTemplate) -> Result<SewingAudit, String> {
     }
     let mut geometry = template.clone();
     geometry.seams.clear();
+    // What the document keeps by seam id is checked against the seams, which are not here.
+    geometry.seam_tears.clear();
+    geometry.seam_strengths.clear();
+    geometry.inactive_seams.clear();
+    geometry.seam_folds.clear();
+    geometry.seam_zippers.clear();
     let garment = geometry.compile()?;
     let mut seams = Vec::new();
     let mut ownership = Ownership::new();
