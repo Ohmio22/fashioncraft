@@ -1483,6 +1483,13 @@ fn spanish(text: &str) -> Option<&'static str> {
             "Un chip numerado del color de cada costura junto a sus bordes cosidos, con el mismo número en ambos lados"
         }
         "Seam guide lines" => "Líneas guía de costura",
+        "On fold" => "Al doblez",
+        "Fold edge missing" => "Falta el borde de doblez",
+        "Start a pattern" => "Empieza un patrón",
+        "Pen: click for corners, drag for curves" => {
+            "Pluma: clic para esquinas, arrastrar para curvas"
+        }
+        "Or File › Import › DXF or SVG patterns" => "O Archivo › Importar › Patrones DXF o SVG",
         "Dashed lines between the sewn sides of every seam; the chosen or hovered seam always shows them" => {
             "Líneas discontinuas entre los lados cosidos de cada costura; la costura elegida o bajo el puntero siempre las muestra"
         }

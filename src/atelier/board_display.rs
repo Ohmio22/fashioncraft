@@ -2,7 +2,7 @@
 //! the avatar's front silhouette. Everything here is presentation only: it reads the template and
 //! the collider surface and never writes a material coordinate, a placement or the history.
 use super::i18n::Language;
-use eframe::egui::Color32;
+use eframe::egui::{Color32, Pos2, Rect};
 use fashioncraft::{
     authoring,
     avatar::SurfaceMesh,
@@ -59,6 +59,8 @@ pub(super) struct BoardColors {
     pub(super) grid: [Color32; 3],
     pub(super) piece: Color32,
     pub(super) selected: Color32,
+    /// Fill of the piece under the pointer: a faint selection tint, lighter than the selection.
+    pub(super) hover: Color32,
     pub(super) locked: Color32,
     /// Opaque: the silhouette's front and back triangles overlap.
     pub(super) silhouette: Color32,
@@ -116,6 +118,7 @@ impl PatternDisplay {
                 ],
                 piece: tint(255, 254, 250, 0.78),
                 selected: tint(0xdd, 0x2c, 0xce, 0.09),
+                hover: tint(0xdd, 0x2c, 0xce, 0.045),
                 locked: tint(255, 254, 250, 0.4),
                 silhouette: Color32::from_rgb(0xe6, 0xe1, 0xd6),
                 muted: Color32::from_rgb(0x4b, 0x4e, 0x57),
@@ -142,6 +145,7 @@ impl PatternDisplay {
                 ],
                 piece: tint(226, 219, 206, 0.075),
                 selected: tint(0xdd, 0x2c, 0xce, 0.075),
+                hover: tint(226, 219, 206, 0.11),
                 locked: tint(226, 219, 206, 0.035),
                 silhouette: Color32::from_rgb(0x29, 0x2a, 0x2e),
                 muted: Color32::from_rgb(0xa4, 0xa6, 0xad),
@@ -606,7 +610,17 @@ pub(super) fn is_front_aligned(placement: &Placement) -> bool {
 /// lines up with where that piece hangs on the body. Without a reference the head top sits on
 /// v = 0 and the body is centred on u = 0. Depth is dropped; triangles keep the surface indices.
 pub(super) fn silhouette_uv(surface: &SurfaceMesh, reference: Option<&Placement>) -> Vec<DVec2> {
-    let (dx, top) = match reference {
+    let (dx, top) = silhouette_frame(surface, reference);
+    surface
+        .vertices
+        .iter()
+        .map(|v| DVec2::new(v.x - dx, top - v.y))
+        .collect()
+}
+
+/// The horizontal offset and the height of v = 0 that [`silhouette_uv`] maps the avatar with.
+fn silhouette_frame(surface: &SurfaceMesh, reference: Option<&Placement>) -> (f64, f64) {
+    match reference {
         Some(placement) => (placement.translation.x, placement.translation.y),
         None => (
             0.,
@@ -616,12 +630,98 @@ pub(super) fn silhouette_uv(surface: &SurfaceMesh, reference: Option<&Placement>
                 .map(|v| v.y)
                 .fold(f64::NEG_INFINITY, f64::max),
         ),
+    }
+}
+
+/// The body levels (bust, waist, hip heights in metres, as the avatar's girths are taken) as
+/// v coordinates of the silhouette's frame, so each level lines up with the drawn body.
+pub(super) fn silhouette_levels(
+    surface: &SurfaceMesh,
+    reference: Option<&Placement>,
+    heights: [f64; 3],
+) -> [f64; 3] {
+    let (_, top) = silhouette_frame(surface, reference);
+    heights.map(|y| top - y)
+}
+
+/// The part of the segment `a`–`b` inside `rect` (Liang–Barsky), or none when it misses it.
+pub(super) fn clip_segment(rect: Rect, a: Pos2, b: Pos2) -> Option<[Pos2; 2]> {
+    let d = b - a;
+    let (mut t0, mut t1) = (0f32, 1f32);
+    for (p, q) in [
+        (-d.x, a.x - rect.min.x),
+        (d.x, rect.max.x - a.x),
+        (-d.y, a.y - rect.min.y),
+        (d.y, rect.max.y - a.y),
+    ] {
+        if p == 0. {
+            if q < 0. {
+                return None;
+            }
+            continue;
+        }
+        let r = q / p;
+        if p < 0. {
+            t0 = t0.max(r);
+        } else {
+            t1 = t1.min(r);
+        }
+        if t0 > t1 {
+            return None;
+        }
+    }
+    (t0.is_finite() && t1.is_finite()).then(|| [a + d * t0, a + d * t1])
+}
+
+/// Depth of the fold bracket from the fold line, screen pixels.
+pub(super) const FOLD_BRACKET_PX: f64 = 18.;
+
+/// The mark beside a boundary cut on the fold, in screen pixels: a bracket whose two legs end
+/// in arrowheads on the fold, and where its "On fold" text goes.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct FoldMark {
+    /// The bracket as one polyline: from the fold, in to the bar, along it and back out.
+    pub(super) bracket: [DVec2; 4],
+    /// The two arrowheads, tip first; each tip lies on the fold.
+    pub(super) heads: [[DVec2; 3]; 2],
+    /// Centre of the text, between the fold and the bar.
+    pub(super) text_at: DVec2,
+    /// Angle of the text along the fold, radians clockwise on screen, kept readable
+    /// (never upside down).
+    pub(super) text_angle: f64,
+}
+
+/// The fold mark for the fold `a`–`b` (screen pixels) on the side of `inside`, a point of the
+/// piece, with the bracket `depth` pixels in. The legs stand at 30 % and 70 % of the fold.
+/// None when the fold is too short on screen to carry a readable mark.
+pub(super) fn fold_mark(a: DVec2, b: DVec2, inside: DVec2, depth: f64) -> Option<FoldMark> {
+    let along = b - a;
+    let length = along.length();
+    if !length.is_finite() || !depth.is_finite() || depth <= 0. || length < 4. * depth {
+        return None;
+    }
+    let t = along / length;
+    let mut n = DVec2::new(-t.y, t.x);
+    if (inside - a).dot(n) < 0. {
+        n = -n;
+    }
+    let (p, q) = (a + along * 0.3, a + along * 0.7);
+    let head = |tip: DVec2| {
+        let (h, w) = (depth * 0.36, depth * 0.17);
+        [tip, tip + n * h + t * w, tip + n * h - t * w]
     };
-    surface
-        .vertices
-        .iter()
-        .map(|v| DVec2::new(v.x - dx, top - v.y))
-        .collect()
+    let mut angle = t.y.atan2(t.x);
+    if angle > std::f64::consts::FRAC_PI_2 {
+        angle -= std::f64::consts::PI;
+    } else if angle <= -std::f64::consts::FRAC_PI_2 {
+        angle += std::f64::consts::PI;
+    }
+    Some(FoldMark {
+        bracket: [p, p + n * depth, q + n * depth, q],
+        heads: [head(p), head(q)],
+        text_at: (a + b) * 0.5 + n * depth * 0.5,
+        text_angle: angle,
+    })
 }
 
 #[cfg(test)]
@@ -1095,5 +1195,100 @@ mod tests {
             }
             assert!((barbs[0].y - tip.y) * (barbs[1].y - tip.y) < 0.);
         }
+    }
+
+    #[test]
+    fn body_levels_line_up_with_the_silhouette() {
+        let surface = SurfaceMesh {
+            vertices: vec![
+                DVec3::new(-0.2, 1.7, 0.1),
+                DVec3::new(0.2, 1.0, -0.1),
+                DVec3::new(0., 0., 0.),
+            ],
+            triangles: vec![[0, 1, 2]],
+        };
+        let heights = [1.25, 1.05, 0.9];
+        // Without a reference the head top is v = 0: a level h below it sits at v = h.
+        let free = silhouette_levels(&surface, None, heights);
+        for (v, y) in free.iter().zip(heights) {
+            assert!((v - (1.7 - y)).abs() < 1e-12);
+        }
+        // With one, a level maps to the v the silhouette gives a body point at that height.
+        let placement = Placement {
+            translation: DVec3::new(-0.2, 1.4, 0.15),
+            rotation_degrees: DVec3::ZERO,
+        };
+        let levels = silhouette_levels(&surface, Some(&placement), heights);
+        let uv = silhouette_uv(&surface, Some(&placement));
+        assert!((levels[0] - (uv[1].y - (heights[0] - 1.0))).abs() < 1e-12);
+        // Bust above waist above hip on the body: increasing v down the board.
+        assert!(levels[0] < levels[1] && levels[1] < levels[2]);
+    }
+
+    #[test]
+    fn the_fold_mark_points_at_the_fold_from_inside_the_piece() {
+        let (a, b) = (DVec2::new(100., 300.), DVec2::new(100., 60.));
+        for inside in [DVec2::new(180., 200.), DVec2::new(20., 200.)] {
+            let mark = fold_mark(a, b, inside, FOLD_BRACKET_PX).unwrap();
+            let side = (inside.x - a.x).signum();
+            // Both arrow tips lie on the fold, at 30 % and 70 % of it.
+            assert_eq!(mark.heads[0][0], a.lerp(b, 0.3));
+            assert_eq!(mark.heads[1][0], a.lerp(b, 0.7));
+            assert_eq!(mark.bracket[0], mark.heads[0][0]);
+            assert_eq!(mark.bracket[3], mark.heads[1][0]);
+            // The bar runs parallel to the fold, inside the piece, at the bracket depth.
+            for p in &mark.bracket[1..3] {
+                assert!(((p.x - a.x) * side - FOLD_BRACKET_PX).abs() < 1e-9);
+            }
+            // The arrowheads open inward, one barb on each side of the leg.
+            for head in &mark.heads {
+                assert!((head[1].x - a.x) * side > 0. && (head[2].x - a.x) * side > 0.);
+                assert!((head[1].y - head[0].y) * (head[2].y - head[0].y) < 0.);
+            }
+            // The text sits between the fold and the bar, halfway along.
+            assert!(((mark.text_at.x - a.x) * side - FOLD_BRACKET_PX * 0.5).abs() < 1e-9);
+            assert!((mark.text_at.y - 180.).abs() < 1e-9);
+        }
+    }
+
+    #[test]
+    fn fold_text_stays_readable_and_short_folds_get_no_mark() {
+        use std::f64::consts::FRAC_PI_2;
+        let inside = DVec2::new(500., 500.);
+        for (a, b) in [
+            (DVec2::new(0., 0.), DVec2::new(200., 0.)),
+            (DVec2::new(200., 0.), DVec2::new(0., 0.)),
+            (DVec2::new(0., 300.), DVec2::new(0., 0.)),
+            (DVec2::new(0., 0.), DVec2::new(0., 300.)),
+            (DVec2::new(300., 0.), DVec2::new(0., 300.)),
+        ] {
+            let angle = fold_mark(a, b, inside, 18.).unwrap().text_angle;
+            assert!(
+                angle > -FRAC_PI_2 - 1e-12 && angle <= FRAC_PI_2 + 1e-12,
+                "{angle}"
+            );
+        }
+        // Both directions of a fold give the same text angle.
+        let one = fold_mark(DVec2::ZERO, DVec2::new(200., 80.), inside, 18.).unwrap();
+        let other = fold_mark(DVec2::new(200., 80.), DVec2::ZERO, inside, 18.).unwrap();
+        assert!((one.text_angle - other.text_angle).abs() < 1e-12);
+        assert!(fold_mark(DVec2::ZERO, DVec2::new(60., 0.), inside, 18.).is_none());
+        assert!(fold_mark(DVec2::ZERO, DVec2::new(f64::NAN, 0.), inside, 18.).is_none());
+        assert!(fold_mark(DVec2::ZERO, DVec2::new(200., 0.), inside, 0.).is_none());
+    }
+
+    #[test]
+    fn clipped_segments_keep_to_the_board() {
+        let rect = Rect::from_min_max(Pos2::new(0., 0.), Pos2::new(100., 50.));
+        let [a, b] = clip_segment(rect, Pos2::new(-50., 20.), Pos2::new(150., 20.)).unwrap();
+        assert_eq!((a, b), (Pos2::new(0., 20.), Pos2::new(100., 20.)));
+        // Inside already: unchanged.
+        let inside = [Pos2::new(10., 10.), Pos2::new(90., 40.)];
+        assert_eq!(clip_segment(rect, inside[0], inside[1]), Some(inside));
+        // A slanted line is cut where it crosses the edges, still on the line.
+        let [a, b] = clip_segment(rect, Pos2::new(-10., -10.), Pos2::new(60., 60.)).unwrap();
+        assert!(a.distance(Pos2::new(0., 0.)) < 1e-4 && b.distance(Pos2::new(50., 50.)) < 1e-4);
+        assert!(clip_segment(rect, Pos2::new(-10., 60.), Pos2::new(200., 60.)).is_none());
+        assert!(clip_segment(rect, Pos2::new(120., -10.), Pos2::new(130., 80.)).is_none());
     }
 }

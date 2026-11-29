@@ -279,6 +279,16 @@ pub(super) struct Board {
     pub media: super::board_media::BoardMedia,
     /// Guide drag, selected guide and the offset form.
     pub guides_ui: super::board_guides::GuidesUi,
+    /// The avatar's bust, waist and hip heights, measured once per avatar.
+    pub body_levels: BodyLevels,
+}
+
+/// The avatar's bust, waist and hip heights (metres) the board names over the silhouette,
+/// measured once per avatar file and surface: none when its joints are unknown or posed.
+#[derive(Default)]
+pub(super) struct BodyLevels {
+    key: Option<(std::path::PathBuf, usize)>,
+    heights: Option<[f64; 3]>,
 }
 impl Default for Board {
     fn default() -> Self {
@@ -306,6 +316,7 @@ impl Default for Board {
             group_layout: Vec::new(),
             media: Default::default(),
             guides_ui: Default::default(),
+            body_levels: Default::default(),
         }
     }
 }
@@ -888,6 +899,42 @@ fn paint_pills_and_chips(
         }
     }
 }
+/// A small label pill on the board: monospace numbers or a short word on the surface's pill
+/// fill, with `border` around it, placed by `anchor` at `at`. Returns where it was drawn.
+pub(super) fn paint_pill(
+    painter: &egui::Painter,
+    colors: &super::board_display::BoardColors,
+    at: egui::Pos2,
+    anchor: egui::Align2,
+    text: String,
+    border: Color32,
+    ink: Color32,
+) -> egui::Rect {
+    let galley = painter.layout_no_wrap(text, egui::FontId::monospace(10.5), ink);
+    let size = galley.size() + Vec2::new(10., 2.);
+    let rect = anchor.anchor_size(at, size);
+    painter.rect_filled(rect, 3., colors.pill_fill);
+    painter.rect_stroke(rect, 3., Stroke::new(1., border), egui::StrokeKind::Inside);
+    painter.galley(rect.center() - galley.size() * 0.5, galley, ink);
+    rect
+}
+
+/// A small padlock centred on `at`: a body and its shackle, in `ink`.
+fn paint_padlock(painter: &egui::Painter, at: egui::Pos2, ink: Color32) {
+    let body = egui::Rect::from_center_size(at + Vec2::new(0., 2.), Vec2::new(9., 7.));
+    painter.rect_filled(body, 1.5, ink);
+    let shackle: Vec<egui::Pos2> = (0..=8)
+        .map(|k| {
+            let a = std::f32::consts::PI * (1. + k as f32 / 8.);
+            at + Vec2::new(0., -1.5) + Vec2::new(a.cos() * 3., a.sin() * 3.5)
+        })
+        .collect();
+    let mut path = vec![shackle[0] + Vec2::new(0., 1.6)];
+    path.extend(shackle.iter().copied());
+    path.push(shackle[8] + Vec2::new(0., 1.6));
+    painter.add(egui::Shape::line(path, Stroke::new(1.4, ink)));
+}
+
 /// Material-space extent of a piece's drawn outline. The pattern box can be larger: it also
 /// holds the Bézier handles, which may stick out past the curve.
 pub(super) fn outline_bounds(panel: &Panel) -> (DVec2, DVec2) {
@@ -1232,6 +1279,182 @@ impl Atelier {
         }
         painter.add(egui::Shape::mesh(mesh));
     }
+    /// The avatar's bust, waist and hip heights, metres, measured from its surface at the
+    /// heights its girths are taken at, once per avatar. None without the avatar's joints,
+    /// for a posed avatar or when props share the surface.
+    fn body_level_heights(&mut self) -> Option<[f64; 3]> {
+        let surface = &self.scene.collider.surface;
+        if self.project.avatar_removed
+            || surface.vertices.is_empty()
+            || !self.project.scene_objects.is_empty()
+            || self
+                .project
+                .avatar_pose
+                .as_ref()
+                .is_some_and(|p| !p.pose.is_empty())
+        {
+            return None;
+        }
+        let key = (self.project.avatar_path.clone(), surface.vertices.len());
+        let cache = &mut self.authoring.board.body_levels;
+        if cache.key.as_ref() != Some(&key) {
+            let landmarks = self.project.body_landmarks().or_else(|| {
+                fashioncraft::garment::arrangement::load_sidecar(&key.0)
+                    .ok()
+                    .flatten()
+                    .map(|sidecar| {
+                        sidecar
+                            .landmarks
+                            .into_iter()
+                            .map(|l| (l.id, l.position_m))
+                            .collect()
+                    })
+            });
+            cache.heights = landmarks.and_then(|landmarks| {
+                fashioncraft::avatar_shape::girth_heights(surface, &landmarks).ok()
+            });
+            cache.key = Some(key);
+        }
+        cache.heights
+    }
+
+    /// The bust, waist and hip levels across the board, dashed 3·4 and named in the right
+    /// margin, lined up with the silhouette. Presentation only.
+    fn paint_body_levels(&self, painter: &egui::Painter, rect: egui::Rect, heights: [f64; 3]) {
+        let panels = &self.project.template.panels;
+        let reference = panels
+            .iter()
+            .position(|p| super::board_display::is_front_aligned(&p.placement));
+        let (origin, angle) = reference.map_or((DVec2::ZERO, 0.), |i| {
+            (self.board_origin(i), self.board_angle(i))
+        });
+        let levels = super::board_display::silhouette_levels(
+            &self.scene.collider.surface,
+            reference.map(|i| &panels[i].placement),
+            heights,
+        );
+        let board = &self.authoring.board;
+        let colors = self.prefs.pattern_display.colors();
+        let ui_lang = self.prefs.language;
+        let ink = colors.muted.gamma_multiply(0.8);
+        // Across the whole visible board: far enough either side of the body's frame.
+        let reach = f64::from(rect.width().max(rect.height())) / f64::from(board.scale.max(1.));
+        let centre = board.world(rect, rect.center());
+        for (v, name) in levels.into_iter().zip(["Bust", "Waist", "Hip"]) {
+            let at =
+                |u: f64| board.screen(rect, origin + authoring::rotate_2d(DVec2::new(u, v), angle));
+            let local = authoring::rotate_2d(centre - origin, -angle).x;
+            let (a, b) = (at(local - reach * 2.), at(local + reach * 2.));
+            let Some([a, b]) = super::board_display::clip_segment(rect, a, b) else {
+                continue;
+            };
+            painter.extend(egui::Shape::dashed_line(
+                &[a, b],
+                Stroke::new(1., ink),
+                3.,
+                4.,
+            ));
+            // The name at the end of the line nearest the right margin.
+            let end = if a.x > b.x { a } else { b };
+            paint_pill(
+                painter,
+                &colors,
+                end + Vec2::new(-8., 0.),
+                egui::Align2::RIGHT_CENTER,
+                i18n::tr(ui_lang, name).to_uppercase(),
+                colors.pill_stroke,
+                colors.muted,
+            );
+        }
+    }
+
+    /// What an empty board offers: how to start a pattern, with the active keyboard map's
+    /// keys. Presentation only; the hints name tools and menus that exist.
+    fn paint_empty_board(
+        &self,
+        painter: &egui::Painter,
+        rect: egui::Rect,
+        colors: &super::board_display::BoardColors,
+    ) {
+        use super::commands::CommandId;
+        let ui_lang = self.prefs.language;
+        let rows = [
+            (
+                self.tool_keys(CommandId::ToolDraw),
+                i18n::tr(ui_lang, "Pen: click for corners, drag for curves"),
+            ),
+            (
+                self.tool_keys(CommandId::ToolRectangle),
+                i18n::tr(ui_lang, "Rectangle: drag between two opposite corners"),
+            ),
+            (
+                String::new(),
+                i18n::tr(ui_lang, "Or File › Import › DXF or SVG patterns"),
+            ),
+        ];
+        let title = painter.layout_no_wrap(
+            i18n::tr(ui_lang, "Start a pattern").to_owned(),
+            egui::FontId::proportional(14.),
+            colors.label,
+        );
+        let lines: Vec<_> = rows
+            .iter()
+            .map(|(keys, text)| {
+                let key = (!keys.is_empty()).then(|| {
+                    painter.layout_no_wrap(keys.clone(), egui::FontId::monospace(10.), colors.label)
+                });
+                let text = painter.layout_no_wrap(
+                    (*text).to_owned(),
+                    egui::FontId::proportional(11.5),
+                    colors.label_sub,
+                );
+                (key, text)
+            })
+            .collect();
+        let key_column = 34.;
+        let width = lines
+            .iter()
+            .map(|(_, text)| key_column + text.size().x)
+            .fold(title.size().x, f32::max)
+            + 32.;
+        let height = 16. + title.size().y + 10. + lines.len() as f32 * 24. + 10.;
+        let card = egui::Rect::from_center_size(rect.center(), Vec2::new(width, height));
+        painter.rect_filled(card, 6., colors.pill_fill);
+        painter.rect_stroke(
+            card,
+            6.,
+            Stroke::new(1., colors.pill_stroke),
+            egui::StrokeKind::Inside,
+        );
+        let left = card.left() + 16.;
+        let mut y = card.top() + 16.;
+        painter.galley(egui::pos2(left, y), title, colors.label);
+        y += 14. + 14.;
+        for (key, text) in lines {
+            let row = y + 12.;
+            if let Some(key) = key {
+                let chip = egui::Rect::from_min_size(
+                    egui::pos2(left, row - 9.),
+                    Vec2::new((key.size().x + 8.).max(18.), 18.),
+                );
+                painter.rect_filled(chip, 3., colors.background);
+                painter.rect_stroke(
+                    chip,
+                    3.,
+                    Stroke::new(1., colors.pill_stroke),
+                    egui::StrokeKind::Inside,
+                );
+                painter.galley(chip.center() - key.size() * 0.5, key, colors.label);
+            }
+            painter.galley(
+                egui::pos2(left + key_column, row - text.size().y * 0.5),
+                text,
+                colors.label_sub,
+            );
+            y += 24.;
+        }
+    }
+
     pub(super) fn board_polygon(&self, i: usize) -> Option<&PolygonPattern> {
         let p = &self.project.template.panels[i];
         self.authoring
@@ -3079,6 +3302,11 @@ impl Atelier {
             self.authoring.dart = None;
         }
         let mut smoke_targets: Vec<(String, egui::Pos2)> = vec![];
+        let body_levels = if self.prefs.pattern_display.silhouette {
+            self.body_level_heights()
+        } else {
+            None
+        };
         let painter = ui.painter().with_clip_rect(rect);
         // The pattern board is a drafting surface (the dark Graphite board or a Paper cutting
         // sheet); the 3D window has its own studio backdrop, so the two do not share a colour.
@@ -3123,6 +3351,17 @@ impl Atelier {
                 }
             }
         }
+        if let Some(heights) = body_levels {
+            self.paint_body_levels(&painter, rect, heights);
+        }
+        // The piece under the pointer lights up before a click picks it.
+        let hovered = (self.authoring.tool == Tool::Edit && board.drag.is_none())
+            .then(|| response.hover_pos())
+            .flatten()
+            .and_then(|pos| self.board_hit(rect, pos))
+            .map(|hit| hit.index);
+        // Pieces cut on the fold along a boundary that no longer exists or is curved.
+        let mut fold_missing: Vec<String> = vec![];
         // Seam chips and length pills are gathered over every piece, then placed together so
         // no two overlap, and drawn above the pieces.
         let seam_lengths =
@@ -3159,6 +3398,8 @@ impl Atelier {
                         } else if self.panel_selected(&panel.id) {
                             // The fill carries the selection rather than a bright outline.
                             colors.selected
+                        } else if hovered == Some(i) {
+                            colors.hover
                         } else {
                             colors.piece
                         },
@@ -3318,6 +3559,8 @@ impl Atelier {
                         colors.grain
                     } else if selected {
                         colors.selection
+                    } else if hovered == Some(i) {
+                        colors.selection.gamma_multiply(0.6)
                     } else {
                         colors.sew
                     };
@@ -3328,7 +3571,7 @@ impl Atelier {
                         2.6
                     } else if is_line {
                         1.1
-                    } else if selected {
+                    } else if selected || hovered == Some(i) {
                         1.75
                     } else {
                         1.5
@@ -3406,6 +3649,73 @@ impl Atelier {
                             ));
                         }
                     }
+                }
+                // Cut on the fold: the fold drawn dash-dot over the sewing line, with a
+                // bracket whose arrows point at it and the words "On fold".
+                if let Some([fa, fb]) = panel.fold_line() {
+                    let (sa, sb) = (point(fa), point(fb));
+                    let ink = if locked {
+                        colors.locked_ink
+                    } else {
+                        colors.sew
+                    };
+                    painter.line_segment([sa, sb], Stroke::new(2.6, colors.background));
+                    painter.extend(egui::Shape::dashed_line_with_offset(
+                        &[sa, sb],
+                        Stroke::new(1.3, ink),
+                        &[12., 2.],
+                        &[3., 3.],
+                        0.,
+                    ));
+                    let v = |p: egui::Pos2| DVec2::new(f64::from(p.x), f64::from(p.y));
+                    let at = |p: DVec2| egui::pos2(p.x as f32, p.y as f32);
+                    if let Some(inside) = middle
+                        && let Some(mark) = super::board_display::fold_mark(
+                            v(sa),
+                            v(sb),
+                            v(inside),
+                            super::board_display::FOLD_BRACKET_PX,
+                        )
+                    {
+                        let stroke = Stroke::new(1., ink);
+                        painter.add(egui::Shape::line(
+                            mark.bracket.iter().map(|p| at(*p)).collect(),
+                            stroke,
+                        ));
+                        for head in mark.heads {
+                            painter.add(egui::Shape::convex_polygon(
+                                head.iter().map(|p| at(*p)).collect(),
+                                ink,
+                                Stroke::NONE,
+                            ));
+                        }
+                        let mut job = egui::text::LayoutJob::single_section(
+                            i18n::tr(ui_lang, "On fold").to_uppercase(),
+                            egui::TextFormat {
+                                font_id: egui::FontId::monospace(8.5),
+                                color: ink,
+                                extra_letter_spacing: 1.2,
+                                ..Default::default()
+                            },
+                        );
+                        job.wrap.max_width = f32::INFINITY;
+                        let galley = painter.layout_job(job);
+                        // Only where the words fit between the bracket's legs.
+                        if f64::from(galley.rect.width()) + 8.
+                            <= mark.bracket[1].distance(mark.bracket[2])
+                        {
+                            let pos = at(mark.text_at) - galley.rect.center().to_vec2();
+                            painter.add(
+                                egui::epaint::TextShape::new(pos, galley, ink)
+                                    .with_angle_and_anchor(
+                                        mark.text_angle as f32,
+                                        egui::Align2::CENTER_CENTER,
+                                    ),
+                            );
+                        }
+                    }
+                } else if panel.cutting.fold_edge.is_some() {
+                    fold_missing.push(panel.name.clone());
                 }
                 let side = super::board_display::outline_side(poly);
                 if display.seam_chips && !locked {
@@ -3738,9 +4048,64 @@ impl Atelier {
                     let gap = 34.;
                     paint_panel_dimensions(&painter, &point, panel, gap, colors.muted);
                 }
+                // A locked piece carries a padlock at its corner: seen, not pickable.
+                if locked && let Some(e) = extent {
+                    let at = e.right_top() + Vec2::new(2., -2.);
+                    painter.circle_filled(at, 8., colors.background);
+                    painter.circle_stroke(at, 8., Stroke::new(1., colors.pill_stroke));
+                    paint_padlock(&painter, at, colors.muted);
+                }
             }
         }
         paint_pills_and_chips(&painter, &colors, display.paper, pills, &chips);
+        // A piece being dragged: how far it has moved, beside the pointer.
+        if let Some(Drag::Layout { start, .. }) = &board.drag
+            && let Some((_, now)) = &board.layout
+            && let Some(cursor) = response.hover_pos().or(response.interact_pointer_pos())
+        {
+            let delta = *now - *start;
+            paint_pill(
+                &painter,
+                &colors,
+                cursor + Vec2::new(16., 16.),
+                egui::Align2::LEFT_TOP,
+                format!(
+                    "Δ {} · {} mm",
+                    super::board_display::delta_text(delta.x),
+                    super::board_display::delta_text(delta.y)
+                ),
+                colors.selection.gamma_multiply(0.6),
+                colors.pill_text,
+            );
+        }
+        // Discreet notices, read from the same rules as the chips and the pieces panel.
+        let mismatched = self
+            .project
+            .template
+            .seams
+            .iter()
+            .filter(|seam| {
+                seam_lengths.get(&seam.id).is_some_and(|lengths| {
+                    super::board_display::seam_mismatched(*lengths, seam.allow_ease)
+                })
+            })
+            .count();
+        let mut notices = vec![];
+        if mismatched > 0 {
+            notices.push(super::board_display::sew_status(ui_lang, mismatched));
+        }
+        for name in &fold_missing {
+            notices.push(format!(
+                "{} · {name}",
+                i18n::tr(ui_lang, "Fold edge missing")
+            ));
+        }
+        if self.project.template.panels.is_empty()
+            && self.authoring.draft.is_empty()
+            && !self.authoring.board.freehand.enabled
+        {
+            self.paint_empty_board(&painter, rect, &colors);
+        }
         if self.authoring.tool == Tool::Edit
             && let Some(draft) = &self.authoring.dart
             && let Some(i) = self
@@ -3896,6 +4261,15 @@ impl Atelier {
                 ink,
             );
             // The chosen piece's name and drawn size at the bottom right, as on a drawing.
+            let mut floor = super::workspace::clear_of_capsule(
+                ui.ctx(),
+                "board-capsule",
+                egui::Rect::from_min_max(
+                    egui::pos2(rect.right() - 260., rect.bottom() - 30.),
+                    egui::pos2(rect.right() - 12., rect.bottom() - 12.),
+                ),
+            )
+            .bottom();
             if let Some(panel) = self
                 .authoring
                 .selected
@@ -3921,7 +4295,21 @@ impl Atelier {
                         galley.size(),
                     ),
                 );
+                floor = place.min.y - 6.;
                 painter.galley(place.min, galley, ink);
+            }
+            // The notices stack above it, amber and quiet.
+            for notice in notices {
+                let drawn = paint_pill(
+                    &painter,
+                    &colors,
+                    egui::pos2(rect.right() - 12., floor),
+                    egui::Align2::RIGHT_BOTTOM,
+                    notice,
+                    colors.warn.gamma_multiply(0.6),
+                    colors.warn,
+                );
+                floor = drawn.top() - 4.;
             }
         }
         let targets = [
@@ -4208,16 +4596,30 @@ impl Atelier {
             && let Some(cursor) = response.hover_pos()
         {
             let at = board.screen(rect, snap.point);
+            // The magnet's catch is fuchsia, as the pill naming it: pattern geometry gets a
+            // soft ring around the marker; guides and alignments keep their own colours.
+            let colors = self.prefs.pattern_display.colors();
             let color = match snap.kind {
-                SnapKind::Point => Color32::from_rgb(0x15, 0x65, 0xC0),
-                SnapKind::Midpoint => Color32::from_rgb(0x00, 0x8A, 0x66),
-                SnapKind::OnEdge => Color32::from_rgb(0xE0, 0x6A, 0x00),
-                SnapKind::Angle => Color32::from_rgb(0x8E, 0x24, 0xAA),
-                SnapKind::Grid => Color32::from_rgb(0x55, 0x55, 0x55),
-                SnapKind::Free => Color32::from_rgb(0x99, 0x33, 0x33),
+                SnapKind::Point
+                | SnapKind::Midpoint
+                | SnapKind::OnEdge
+                | SnapKind::Angle
+                | SnapKind::Grid => colors.selection,
+                SnapKind::Free => colors.muted,
                 SnapKind::Guide => super::board_guides::GUIDE_COLOR,
                 SnapKind::Align => SMART_GUIDE_COLOR,
             };
+            if matches!(
+                snap.kind,
+                SnapKind::Point | SnapKind::Midpoint | SnapKind::OnEdge
+            ) {
+                painter.circle_filled(at, 11., colors.selection.gamma_multiply(0.12));
+                painter.circle_stroke(
+                    at,
+                    11.,
+                    Stroke::new(1., colors.selection.gamma_multiply(0.35)),
+                );
+            }
             let stroke = Stroke::new(2., color);
             match snap.kind {
                 SnapKind::Point => {
