@@ -1,5 +1,23 @@
 # Repository handoff
 
+## Editing sewn boundaries — 28 November 2026
+
+Read [authoring.md](authoring.md#editing-sewn-boundaries). `SplitBoundary`, `RemovePoint` and
+`DartCutSew` now accept boundaries with seams (1:1 and M:N chains, reversed, partial, eased),
+notches, allowances, target lengths, grade rules and points of measure, rewriting them inside the
+same `apply` transaction. Seam references are carried by `garment/seam/rewrite.rs`
+(`remap_boundary`, `cut_seam`); grade rules by `grading/apply.rs` (`rules_after_split`,
+`rules_after_join`, `rules_for_points_on_edge`, `remap_notch_rules`); the authoring glue is
+`authoring/sewn_edit.rs`. No document field was added: GarmentTemplate v2 and FittingProject v1
+files read and write as before. `tests/sewn_edits.rs` checks seeded random splits, curves, darts
+and deletions for sewn length, notch position, audit report, size outlines, points of measure and
+exact undo. `seam::audit::report` no longer fails on documents with seam strengths, tears, folds,
+zippers or inactive seams. Limits: a sewn curve's split or join nudges one handle by about the
+sampling error (hundredths of a millimetre) to keep the sampled length exact; a point off the line or curve of its
+sewn/notched/targeted boundaries cannot be deleted; a dart leaves the facing stretch of the other
+side unsewn and is refused by seams with tears or zippers; the inspector's dart dialog
+(`atelier/authoring_ui.rs`) still only offers unsewn boundaries.
+
 ## Workshop DXF and cutting data — 28 November 2026
 
 Read [dxf-aama-astm.md](dxf-aama-astm.md). The DXF-AAMA/ASTM reader matches the piece keys on
