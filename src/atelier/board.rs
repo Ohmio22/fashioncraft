@@ -1105,6 +1105,13 @@ impl Atelier {
         }
     }
 
+    /// Translated board tool hint with platform-appropriate copy/paste modifier notation.
+    pub(super) fn board_hint_text(&self) -> String {
+        let raw = i18n::tr(self.prefs.language, self.board_hint());
+        raw.replace("Ctrl+C", &super::keymap::shown("Cmd+C"))
+            .replace("Ctrl+V", &super::keymap::shown("Cmd+V"))
+    }
+
     pub(super) fn activate_freehand(&mut self) {
         self.set_authoring_tool(Tool::Draw, false);
         enter_freehand_draft(&mut self.authoring);
@@ -1533,7 +1540,7 @@ impl Atelier {
         let hint_room = right_edge - x;
         if hint_room > 48. {
             let mut hint = egui::text::LayoutJob::single_section(
-                i18n::tr(ui_lang, self.board_hint()).to_owned(),
+                self.board_hint_text(),
                 egui::TextFormat::simple(egui::FontId::proportional(11.), palette.muted),
             );
             hint.wrap = egui::text::TextWrapping::truncate_at_width(hint_room);
@@ -3588,12 +3595,18 @@ impl Atelier {
                 self.authoring.tangents.clear();
                 self.authoring.replace = false;
             }
-            if response.ctx.input(|i| i.key_pressed(egui::Key::Backspace)) {
+            if !self.authoring.draft.is_empty()
+                && response
+                    .ctx
+                    .input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Backspace))
+            {
                 self.authoring.draft.pop();
                 self.authoring.tangents.pop();
             }
             if matches!(self.authoring.tool, Tool::Draw | Tool::InternalLine)
-                && response.ctx.input(|i| i.key_pressed(egui::Key::Enter))
+                && response
+                    .ctx
+                    .input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter))
             {
                 if self.authoring.tool == Tool::InternalLine {
                     self.finish_internal_line();
@@ -3605,39 +3618,57 @@ impl Atelier {
             // the material coordinates.
             if response
                 .ctx
-                .input(|i| i.key_pressed(egui::Key::OpenBracket))
+                .input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::OpenBracket))
             {
                 self.authoring.board.rotate_view_by(-ROTATE_STEP_DEGREES);
             }
             if response
                 .ctx
-                .input(|i| i.key_pressed(egui::Key::CloseBracket))
+                .input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::CloseBracket))
             {
                 self.authoring.board.rotate_view_by(ROTATE_STEP_DEGREES);
             }
-            if response.ctx.input(|i| i.key_pressed(egui::Key::Home)) {
+            if response
+                .ctx
+                .input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Home))
+            {
                 self.authoring.board.reset_view();
             }
             // Point editing keys. Arrows nudge the selection by 1 mm, or 10 mm
             // with Shift; Del removes the focused point. Both are announced on
             // canvas, so the keys are a shortcut rather than the only way in.
-            let coarse = response.ctx.input(|i| i.modifiers.shift);
+            let (shift, plain_or_shift) = response.ctx.input(|i| {
+                (
+                    i.modifiers.shift,
+                    !i.modifiers.command && !i.modifiers.ctrl && !i.modifiers.alt,
+                )
+            });
+            let mods = if shift {
+                egui::Modifiers::SHIFT
+            } else {
+                egui::Modifiers::NONE
+            };
             for (key, direction) in [
                 (egui::Key::ArrowLeft, DVec2::new(-1., 0.)),
                 (egui::Key::ArrowRight, DVec2::new(1., 0.)),
                 (egui::Key::ArrowUp, DVec2::new(0., -1.)),
                 (egui::Key::ArrowDown, DVec2::new(0., 1.)),
             ] {
-                if self.authoring.tool == Tool::Edit && response.ctx.input(|i| i.key_pressed(key)) {
-                    self.nudge_selection(direction, coarse);
+                if self.authoring.tool == Tool::Edit
+                    && plain_or_shift
+                    && response.ctx.input_mut(|i| i.consume_key(mods, key))
+                {
+                    self.nudge_selection(direction, shift);
                 }
             }
             if self.authoring.tool == Tool::Edit
-                && response.ctx.input(|i| i.key_pressed(egui::Key::Delete))
                 && self.authoring.edge.is_none()
                 && let Some((panel, k)) = self.authoring.anchor.clone()
                 && self.point_exists(&panel, k)
                 && self.delete_blocked(&panel, k).is_none()
+                && response
+                    .ctx
+                    .input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Delete))
             {
                 self.edit(Command::RemovePoint { panel, point: k });
             }

@@ -1213,7 +1213,6 @@ impl Atelier {
     }
     pub(super) fn authoring_toolbar(&mut self, ui: &mut egui::Ui) {
         let ui_lang = self.prefs.language;
-        self.history_shortcuts(ui.ctx());
         ui.vertical_centered(|ui| {
             if super::icons::icon_only(
                 ui,
@@ -1345,9 +1344,19 @@ impl Atelier {
                     Tool::Graphic => super::icons::Icon::Graphic,
                 };
                 let button = {
-                    let key = super::keymap::label(self.prefs.keymap, tool_command(tool, rotate))
-                        .map_or_else(String::new, |k| format!(" · {k}"));
-                    super::icons::icon_only(ui, icon, 36., active, &format!("{label}{key}\n{help}"))
+                    let key = self.tool_keys(tool_command(tool, rotate));
+                    let key_suffix = if key.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" · {key}")
+                    };
+                    super::icons::icon_only(
+                        ui,
+                        icon,
+                        36.,
+                        active,
+                        &format!("{label}{key_suffix}\n{help}"),
+                    )
                 };
                 self.smoke_target(key, button.rect.center());
                 if button.clicked() {
@@ -1355,30 +1364,28 @@ impl Atelier {
                 }
             }
             ui.separator();
+            let undo_tip = format!(
+                "{} · {}",
+                i18n::tr(ui_lang, "Undo"),
+                self.tool_keys(commands::CommandId::Undo)
+            );
             let undo = ui
                 .add_enabled_ui(self.authoring.history.can_undo(), |ui| {
-                    super::icons::icon_only(
-                        ui,
-                        super::icons::Icon::Undo,
-                        32.,
-                        false,
-                        i18n::tr(ui_lang, "Undo · Ctrl+Z"),
-                    )
+                    super::icons::icon_only(ui, super::icons::Icon::Undo, 32., false, &undo_tip)
                 })
                 .inner;
             self.smoke_target("undo", undo.rect.center());
             if undo.clicked() {
                 self.undo_edit(false);
             }
+            let redo_tip = format!(
+                "{} · {}",
+                i18n::tr(ui_lang, "Redo"),
+                self.tool_keys(commands::CommandId::Redo)
+            );
             let redo = ui
                 .add_enabled_ui(self.authoring.history.can_redo(), |ui| {
-                    super::icons::icon_only(
-                        ui,
-                        super::icons::Icon::Redo,
-                        32.,
-                        false,
-                        i18n::tr(ui_lang, "Redo · Ctrl+Shift+Z"),
-                    )
+                    super::icons::icon_only(ui, super::icons::Icon::Redo, 32., false, &redo_tip)
                 })
                 .inner;
             self.smoke_target("redo", redo.rect.center());
@@ -1445,7 +1452,7 @@ impl Atelier {
             .into();
         }
     }
-    fn history_shortcuts(&mut self, ctx: &egui::Context) {
+    pub(super) fn history_shortcuts(&mut self, ctx: &egui::Context) {
         if self.template_browser_open() {
             return;
         }
@@ -1479,23 +1486,29 @@ impl Atelier {
         for id in super::keymap::pressed(self.prefs.keymap, ctx) {
             self.invoke_command(id, ctx);
         }
-        if matches!(self.authoring.tool, Tool::Edit | Tool::Sew)
-            && ctx.input(|i| i.key_pressed(egui::Key::Delete))
-        {
+        if matches!(self.authoring.tool, Tool::Edit | Tool::Sew) {
             let seams = self.edge_seams();
-            if let Some(id) = self
+            let seam = self
                 .authoring
                 .selection
                 .seam
                 .clone()
                 .filter(|id| seams.contains(id))
+                .or_else(|| (seams.len() == 1).then(|| seams[0].clone()));
+            if let Some(id) = seam
+                && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Delete))
             {
                 self.remove_seam(id);
-            } else if seams.len() == 1 {
-                self.remove_seam(seams[0].clone());
             }
         }
-        if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::Z)) {
+        if ctx.input_mut(|i| {
+            i.consume_key(
+                egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+                egui::Key::Z,
+            )
+        }) {
+            self.undo_edit(true);
+        } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Z)) {
             if self.authoring.dart.take().is_some() {
                 return;
             }
@@ -1509,7 +1522,7 @@ impl Atelier {
                 self.authoring.draft.pop();
                 self.authoring.tangents.pop();
             } else {
-                self.undo_edit(ctx.input(|i| i.modifiers.shift));
+                self.undo_edit(false);
             }
         }
     }

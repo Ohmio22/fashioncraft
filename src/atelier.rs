@@ -1836,8 +1836,7 @@ fn show_toolbar(
                         "Undo",
                     ),
                 ] {
-                    let keys = keymap::label(state.keymap, id)
-                        .or_else(|| id.descriptor().shortcut.map(String::from))
+                    let keys = keymap::effective_label(state.keymap, id)
                         .map(|k| format!(" · {}", keymap::shown(&k)))
                         .unwrap_or_default();
                     let clicked = ui
@@ -2204,6 +2203,7 @@ impl eframe::App for Atelier {
         let palette_blocked = self.palette.open || profiles_blocked;
         let context = self.command_context();
         self.palette.language = self.prefs.language;
+        self.palette.keymap = self.prefs.keymap;
         if let Some(command) = self.palette.show(&ctx, context) {
             self.invoke_command(command, &ctx);
         }
@@ -2223,21 +2223,20 @@ impl eframe::App for Atelier {
             self.quick_actions(&ctx);
             self.sewing_context(&ctx);
             self.clipboard_shortcuts(&ctx);
+            self.history_shortcuts(&ctx);
+            if !self.authoring.radial.blocked && !self.quick.blocked {
+                if ctx.input(|i| i.key_pressed(egui::Key::Space))
+                    && !ctx.egui_wants_keyboard_input()
+                {
+                    self.invoke_command(commands::CommandId::ToggleSimulation, &ctx);
+                }
+                self.garment_display_shortcuts(&ctx);
+                self.camera_shortcuts(&ctx);
+            }
         }
         self.frames += 1;
         self.authoring.hover_edge = None;
         self.take_simulation_result();
-        if !self.authoring.radial.blocked
-            && !self.quick.blocked
-            && ctx.input(|i| i.key_pressed(egui::Key::Space))
-            && !ctx.egui_wants_keyboard_input()
-        {
-            self.invoke_command(commands::CommandId::ToggleSimulation, &ctx);
-        }
-        if !self.authoring.radial.blocked && !self.quick.blocked {
-            self.garment_display_shortcuts(&ctx);
-            self.camera_shortcuts(&ctx);
-        }
         self.run_native_menu(&ctx, palette_blocked);
         if self.native_menu.is_none() {
             egui::Panel::top("menubar").show(ui, |ui| {

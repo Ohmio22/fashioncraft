@@ -313,8 +313,11 @@ impl Atelier {
             self.authoring.graphic_tool.drag = None;
         }
         if self.authoring.graphic_tool.drag.is_none()
-            && ctx
-                .input(|i| i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace))
+            && self.authoring.graphic_tool.selected.is_some()
+            && ctx.input_mut(|i| {
+                i.consume_key(egui::Modifiers::NONE, egui::Key::Delete)
+                    || i.consume_key(egui::Modifiers::NONE, egui::Key::Backspace)
+            })
             && let Some(id) = self.authoring.graphic_tool.selected.take()
             && self.project.template.graphics.iter().any(|g| g.id == id)
         {

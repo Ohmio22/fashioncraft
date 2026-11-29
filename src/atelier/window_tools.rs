@@ -585,8 +585,7 @@ impl Atelier {
 
     /// `id`'s keys in the active keyboard map, as this platform writes them.
     pub(super) fn tool_keys(&self, id: CommandId) -> String {
-        keymap::label(self.prefs.keymap, id)
-            .or_else(|| id.descriptor().shortcut.map(String::from))
+        keymap::effective_label(self.prefs.keymap, id)
             .map(|k| keymap::shown(&k))
             .unwrap_or_default()
     }
@@ -668,10 +667,10 @@ impl Atelier {
                 }
             }
             Slot::Hint => {
-                let hint = i18n::tr(self.prefs.language, self.board_hint());
+                let hint = self.board_hint_text();
                 let name = i18n::tr(self.prefs.language, "Hint");
                 named_cell(ui, self.prefs.tool_names, name, "", false, |ui| {
-                    icons::icon_only(ui, Icon::Info, TOOL_PX, false, hint)
+                    icons::icon_only(ui, Icon::Info, TOOL_PX, false, &hint)
                 });
             }
         }
@@ -742,11 +741,7 @@ impl Atelier {
                     }
                     Slot::Hint => {
                         ui.separator();
-                        ui.label(
-                            egui::RichText::new(i18n::tr(language, self.board_hint()))
-                                .small()
-                                .weak(),
-                        );
+                        ui.label(egui::RichText::new(self.board_hint_text()).small().weak());
                     }
                     Slot::Separator => {}
                 }

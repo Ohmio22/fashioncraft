@@ -88,11 +88,11 @@ impl Atelier {
             return false;
         }
         if !ctx.egui_wants_keyboard_input() {
-            let (enter, back, escape) = ctx.input(|i| {
+            let (enter, back, escape) = ctx.input_mut(|i| {
                 (
-                    i.key_pressed(egui::Key::Enter),
-                    i.key_pressed(egui::Key::Backspace),
-                    i.key_pressed(egui::Key::Escape),
+                    i.consume_key(egui::Modifiers::NONE, egui::Key::Enter),
+                    i.consume_key(egui::Modifiers::NONE, egui::Key::Backspace),
+                    i.consume_key(egui::Modifiers::NONE, egui::Key::Escape),
                 )
             });
             if escape {

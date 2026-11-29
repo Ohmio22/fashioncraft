@@ -10,6 +10,8 @@ pub(super) struct Palette {
     pub open: bool,
     /// Interface language: labels show in it and searches also match them in it.
     pub language: super::i18n::Language,
+    /// Active keymap: searched and displayed shortcuts follow this selection.
+    pub keymap: super::keymap::KeymapName,
     query: String,
     selected: usize,
     focus_search: bool,
@@ -294,10 +296,18 @@ fn is_subsequence(needle: &str, word: &str) -> bool {
 
 #[cfg(test)]
 fn matches(query: &str) -> Vec<CommandId> {
-    matches_in(query, super::i18n::Language::English)
+    matches_in(
+        query,
+        super::i18n::Language::English,
+        super::keymap::KeymapName::Compatible,
+    )
 }
 
-fn matches_in(query: &str, language: super::i18n::Language) -> Vec<CommandId> {
+fn matches_in(
+    query: &str,
+    language: super::i18n::Language,
+    keymap: super::keymap::KeymapName,
+) -> Vec<CommandId> {
     if query.chars().count() > MAX_QUERY_CHARS {
         return Vec::new();
     }
@@ -309,7 +319,17 @@ fn matches_in(query: &str, language: super::i18n::Language) -> Vec<CommandId> {
             let label = d.label.to_lowercase();
             let shown = super::i18n::tr(language, d.label).to_lowercase();
             let key = d.key.to_lowercase();
-            let shortcut = d.shortcut.unwrap_or_default().to_lowercase();
+            let active_shortcut = super::keymap::effective_label(keymap, d.id)
+                .unwrap_or_default()
+                .to_lowercase();
+            let shared_shortcut = d.shortcut.unwrap_or_default().to_lowercase();
+            let shortcut = if active_shortcut.is_empty() {
+                shared_shortcut
+            } else if shared_shortcut.is_empty() || active_shortcut == shared_shortcut {
+                active_shortcut
+            } else {
+                format!("{active_shortcut} {shared_shortcut}")
+            };
             let text = format!("{} {} {} {} {}", label, shown, key, shortcut, aliases(d.id));
             let mut fuzzy_words = 0usize;
             for word in query.split_whitespace() {
@@ -326,19 +346,22 @@ fn matches_in(query: &str, language: super::i18n::Language) -> Vec<CommandId> {
                 fuzzy_words += 1;
             }
             let term = query.trim();
+            let shortcut_eq = !term.is_empty() && shortcut.split_whitespace().any(|s| s == term);
+            let shortcut_prefix =
+                !term.is_empty() && shortcut.split_whitespace().any(|s| s.starts_with(term));
             // Favor an actual command name over a match in a broad alias,
             // while leaving an empty search in the original registry order.
             let relevance = if term.is_empty()
                 || label == term
                 || shown == term
                 || key == term
-                || shortcut == term
+                || shortcut_eq
             {
                 0
             } else if label.starts_with(term)
                 || shown.starts_with(term)
                 || key.starts_with(term)
-                || shortcut.starts_with(term)
+                || shortcut_prefix
             {
                 1
             } else if label
@@ -488,6 +511,8 @@ impl Palette {
         *self = Self {
             open: true,
             focus_search: true,
+            language: self.language,
+            keymap: self.keymap,
             ..Default::default()
         };
     }
@@ -526,7 +551,7 @@ impl Palette {
             if response.changed() {
                 self.selected = 0;
             }
-            let results = matches_in(&self.query, lang);
+            let results = matches_in(&self.query, lang, self.keymap);
             self.selected = self.selected.min(results.len().saturating_sub(1));
             let available: Vec<usize> = results
                 .iter()
@@ -588,8 +613,8 @@ impl Palette {
                         let descriptor = id.descriptor();
                         let availability = commands::availability(id, context);
                         let name = super::i18n::tr(lang, descriptor.label);
-                        let label = match descriptor.shortcut {
-                            Some(key) => format!("{name}   {}", super::keymap::shown(key)),
+                        let label = match super::keymap::effective_label(self.keymap, id) {
+                            Some(key) => format!("{name}   {}", super::keymap::shown(&key)),
                             None => name.into(),
                         };
                         let row = ui.add_enabled(
@@ -773,16 +798,23 @@ mod tests {
     #[test]
     fn every_command_has_a_spanish_name_and_spanish_searches_find_it() {
         use super::super::i18n::{Language, tr};
+        use super::super::keymap::KeymapName;
         for d in commands::REGISTRY {
             assert_ne!(tr(Language::Spanish, d.label), d.label, "{:?}", d.id);
         }
         assert_eq!(
-            matches_in("pantalón", Language::Spanish).first(),
+            matches_in("pantalón", Language::Spanish, KeymapName::Compatible).first(),
             Some(&CommandId::DraftTrousers)
         );
-        assert!(matches_in("historial", Language::Spanish).contains(&CommandId::ToggleHistory));
+        assert!(
+            matches_in("historial", Language::Spanish, KeymapName::Compatible)
+                .contains(&CommandId::ToggleHistory)
+        );
         // English names keep working with the interface in Spanish.
-        assert!(matches_in("history", Language::Spanish).contains(&CommandId::ToggleHistory));
+        assert!(
+            matches_in("history", Language::Spanish, KeymapName::Compatible)
+                .contains(&CommandId::ToggleHistory)
+        );
     }
     #[test]
     fn search_keys_labels_and_aliases() {
@@ -1324,5 +1356,60 @@ mod tests {
         .unwrap();
         assert_eq!(c.commands, vec![CommandId::ToolFreehand]);
         assert!(!c.palette.open);
+    }
+
+    #[test]
+    fn palette_searches_and_displays_active_keymap_shortcuts() {
+        use super::super::keymap::{self, KeymapName};
+
+        // Compatible bindings (Cmd+K Freeze, Shift+W Garment, Del Delete, H Pen) are searchable.
+        assert_eq!(
+            matches_in(
+                "cmd+k",
+                super::super::i18n::Language::English,
+                KeymapName::Compatible
+            )
+            .first(),
+            Some(&CommandId::FreezePieces)
+        );
+        assert_eq!(
+            matches_in(
+                "shift+w",
+                super::super::i18n::Language::English,
+                KeymapName::Compatible
+            )
+            .first(),
+            Some(&CommandId::ToggleGarment)
+        );
+        assert_eq!(
+            matches_in(
+                "del",
+                super::super::i18n::Language::English,
+                KeymapName::Compatible
+            )
+            .first(),
+            Some(&CommandId::DeletePieces)
+        );
+        assert!(
+            matches_in(
+                "m",
+                super::super::i18n::Language::English,
+                KeymapName::Classic
+            )
+            .contains(&CommandId::ToolMeasure)
+        );
+        assert!(
+            matches_in(
+                "r",
+                super::super::i18n::Language::English,
+                KeymapName::Classic
+            )
+            .contains(&CommandId::ToolRotate)
+        );
+
+        let expected = keymap::shown(
+            &keymap::effective_label(KeymapName::Compatible, CommandId::FreezePieces).unwrap(),
+        );
+        assert_eq!(expected, keymap::shown("Cmd+K"));
     }
 }

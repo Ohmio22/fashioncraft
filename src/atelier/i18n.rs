@@ -1136,6 +1136,9 @@ fn spanish(text: &str) -> Option<&'static str> {
         "Del removes the selected seam · Ctrl+Z restores it" => {
             "Supr quita la costura seleccionada · Ctrl+Z la restaura"
         }
+        "Del removes the selected seam · Cmd+Z restores it" => {
+            "Supr quita la costura seleccionada · Cmd+Z la restaura"
+        }
         "Delete all" => "Borrar todo",
         "Delete all pins" => "Borrar todos los alfileres",
         "Delete line" => "Borrar línea",
@@ -1192,6 +1195,9 @@ fn spanish(text: &str) -> Option<&'static str> {
         "Elastic" => "Elástico",
         "Enter commits a pair · Ctrl+Enter commits a chain" => {
             "Intro confirma un par · Ctrl+Intro confirma una cadena"
+        }
+        "Enter commits a pair · Cmd+Enter commits a chain" => {
+            "Intro confirma un par · Cmd+Intro confirma una cadena"
         }
         "Environment" => "Entorno",
         "Even" => "Uniforme",
@@ -1280,6 +1286,9 @@ fn spanish(text: &str) -> Option<&'static str> {
         "Keep B" => "Conservar B",
         "Keep adding edges, or Ctrl+Enter to apply" => {
             "Sigue añadiendo bordes, o Ctrl+Intro para aplicar"
+        }
+        "Keep adding edges, or Cmd+Enter to apply" => {
+            "Sigue añadiendo bordes, o Cmd+Intro para aplicar"
         }
         "Keep the selected pieces in their current 3D shape: they still move and collide as a whole. Click again to release them" => {
             "Mantener las piezas seleccionadas con su forma 3D actual: siguen moviéndose y chocando en bloque. Vuelve a hacer clic para soltarlas"
@@ -3910,6 +3919,25 @@ fn spanish(text: &str) -> Option<&'static str> {
         "Fit a fabric to a workshop's tests of your own" => {
             "Ajusta un tejido a los ensayos de taller del tuyo"
         }
+        "2D board" => "Tablero 2D",
+        "3D view" => "Vista 3D",
+        "Command palette" => "Paleta de comandos",
+        "Quick actions" => "Acciones rápidas",
+        "Rotate 2D view -15°" => "Girar vista 2D -15°",
+        "Rotate 2D view +15°" => "Girar vista 2D +15°",
+        "Reset 2D view" => "Restablecer vista 2D",
+        "Nudge selected points 1 mm" => "Mover puntos seleccionados 1 mm",
+        "Nudge selected points 10 mm" => "Mover puntos seleccionados 10 mm",
+        "Undo last polygon point" => "Deshacer último punto del polígono",
+        "Close polygon or finish internal line" => "Cerrar polígono o terminar línea interna",
+        "Flip sewing direction" => "Invertir sentido de costura",
+        "Toggle seam easing" => "Activar o quitar embebido de costura",
+        "Create seam" => "Crear costura",
+        "Apply chained seam" => "Aplicar costura encadenada",
+        "Switch to Move 3D" => "Cambiar a Mover en 3D",
+        "Switch to Rotate 3D" => "Cambiar a Girar en 3D",
+        "Smaller 3D selection brush" => "Reducir pincel de selección 3D",
+        "Larger 3D selection brush" => "Ampliar pincel de selección 3D",
         _ => return None,
     })
 }

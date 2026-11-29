@@ -440,9 +440,24 @@ impl Atelier {
         let ui_lang = self.prefs.language;
         ui.separator();
         ui.strong(i18n::tr(ui_lang, "Display"));
+        let avatar_label = format!(
+            "{} · {}",
+            i18n::tr(ui_lang, "Avatar"),
+            self.tool_keys(commands::CommandId::ToggleAvatar)
+        );
+        let garment_label = format!(
+            "{} · {}",
+            i18n::tr(ui_lang, "Garment"),
+            self.tool_keys(commands::CommandId::ToggleGarment)
+        );
+        let strain_label = format!(
+            "{} · {}",
+            i18n::tr(ui_lang, "Strain map"),
+            self.tool_keys(commands::CommandId::StrainMap)
+        );
         let display = &mut self.prefs.garment_display;
         ui.horizontal(|ui| {
-            ui.checkbox(&mut display.avatar, i18n::tr(ui_lang, "Avatar · Shift+A"));
+            ui.checkbox(&mut display.avatar, avatar_label);
             ui.color_edit_button_srgb(&mut display.avatar_color)
                 .on_hover_text(i18n::tr(ui_lang, "Avatar colour"));
             for (name, linear) in [
@@ -462,7 +477,7 @@ impl Atelier {
             ui_lang,
             "The avatar's skin, eyes and hair, where it has them (library and MakeHuman avatars)",
         ));
-        ui.checkbox(&mut display.garment, i18n::tr(ui_lang, "Garment · Shift+C"));
+        ui.checkbox(&mut display.garment, garment_label);
         ui.checkbox(
             &mut display.piece_colors,
             i18n::tr(ui_lang, "Random piece colours"),
@@ -476,7 +491,7 @@ impl Atelier {
             i18n::tr(ui_lang, "Tint frozen and deactivated pieces"),
         );
         ui.horizontal(|ui| {
-            ui.checkbox(&mut self.heat, i18n::tr(ui_lang, "Strain map · Alt+7"));
+            ui.checkbox(&mut self.heat, strain_label);
             ui.add(
                 egui::DragValue::new(&mut display.strain_max_percent)
                     .range(STRAIN_MAX_PERCENT)

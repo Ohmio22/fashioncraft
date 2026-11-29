@@ -651,8 +651,7 @@ impl Atelier {
                     let available = commands::availability(id, self.command_context());
                     let label = i18n::tr(self.prefs.language, label);
                     let mut button = egui::Button::new(label).selected(self.command_checked(id));
-                    let keys = keymap::label(self.prefs.keymap, id)
-                        .or_else(|| id.descriptor().shortcut.map(String::from));
+                    let keys = keymap::effective_label(self.prefs.keymap, id);
                     if let Some(keys) = keys {
                         button = button.shortcut_text(keymap::shown(&keys));
                     }

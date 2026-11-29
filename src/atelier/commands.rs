@@ -876,7 +876,7 @@ pub const REGISTRY: &[CommandDescriptor] = &[
         "edit.delete",
         "Delete selected pieces",
         Pattern,
-        None,
+        Some("Del"),
         TemplateHistory,
         NativeWorkspace
     ),
