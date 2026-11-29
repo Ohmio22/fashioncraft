@@ -67,6 +67,7 @@ fn narrow_headers_and_dragging_dividers_work_without_gpu() {
         }
     }
     let mut state = layout::WorkspaceLayout::default();
+    let initial_split = state.split;
     let mut out = frame(&ctx, 1548., &mut state, vec![]);
     out.textures_delta.clear();
     let area = egui::Rect::from_min_max(egui::pos2(8., 8.), egui::pos2(1540., 792.));
@@ -89,7 +90,7 @@ fn narrow_headers_and_dragging_dividers_work_without_gpu() {
         out.textures_delta.clear();
     }
     assert!(
-        state.split > 0.63,
+        state.split > initial_split + 0.05,
         "divider drag must resize the views: {}",
         state.split
     );

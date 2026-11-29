@@ -430,25 +430,47 @@ pub(super) fn launch_button(
                     weak,
                     1.5,
                 );
-                ui.painter().text(
-                    egui::pos2(rect.left() + 30., rect.center().y),
-                    egui::Align2::LEFT_CENTER,
-                    label,
-                    egui::FontId::proportional(12.5),
-                    weak,
-                );
                 let keys = if cfg!(target_os = "macos") {
                     "⇧⌘P"
                 } else {
                     "Ctrl+Shift+P"
                 };
-                ui.painter().text(
-                    egui::pos2(rect.right() - 10., rect.center().y),
-                    egui::Align2::RIGHT_CENTER,
-                    keys,
+                let keys_galley = ui.painter().layout_no_wrap(
+                    keys.to_owned(),
                     egui::FontId::proportional(11.5),
                     weak,
                 );
+                let show_keys = width >= 210.;
+                let label_right = if show_keys {
+                    rect.right() - 10. - keys_galley.size().x - 8.
+                } else {
+                    rect.right() - 10.
+                };
+                let label_max = (label_right - (rect.left() + 30.)).max(16.);
+                let mut label_job = egui::text::LayoutJob::single_section(
+                    label.to_owned(),
+                    egui::TextFormat::simple(egui::FontId::proportional(12.5), weak),
+                );
+                label_job.wrap = egui::text::TextWrapping::truncate_at_width(label_max);
+                let label_galley = ui.painter().layout_job(label_job);
+                ui.painter().galley(
+                    egui::pos2(
+                        rect.left() + 30.,
+                        rect.center().y - label_galley.size().y * 0.5,
+                    ),
+                    label_galley,
+                    weak,
+                );
+                if show_keys {
+                    ui.painter().galley(
+                        egui::pos2(
+                            rect.right() - 10. - keys_galley.size().x,
+                            rect.center().y - keys_galley.size().y * 0.5,
+                        ),
+                        keys_galley,
+                        weak,
+                    );
+                }
             }
             response
         })
