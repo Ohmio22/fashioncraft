@@ -637,7 +637,7 @@ impl Atelier {
         ui.painter().hline(
             pane,
             rect.bottom(),
-            Stroke::new(1., Color32::from_black_alpha(90)),
+            Stroke::new(1., ui.visuals().widgets.noninteractive.bg_stroke.color),
         );
     }
 

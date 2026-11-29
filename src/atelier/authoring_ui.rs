@@ -354,7 +354,7 @@ fn dart_controls(
             ui.small("Preview on the 2D board. Apply cuts away the triangle and sews its legs; the full contour is validated on Apply.");
         }
         Err(reason) => {
-            ui.colored_label(Color32::GOLD, reason);
+            ui.colored_label(ui.visuals().warn_fg_color, reason);
         }
     }
     let (apply, cancel) = ui
@@ -465,7 +465,7 @@ pub(super) fn marking_controls(
     let allowance_error = (!allowance_ok)
         .then(|| format!("Allowance must be in (0, {} mm]", MAX_ALLOWANCE_M * 1000.));
     if let Some(error) = &allowance_error {
-        ui.colored_label(Color32::GOLD, error);
+        ui.colored_label(ui.visuals().warn_fg_color, error);
     }
     let stored = polygon.seam_allowances.contains_key(name);
     let (apply, clear) = ui
@@ -485,7 +485,7 @@ pub(super) fn marking_controls(
         }
         Ok(None) => {}
         Err(error) => {
-            ui.colored_label(Color32::LIGHT_RED, error);
+            ui.colored_label(ui.visuals().error_fg_color, error);
         }
     }
 
@@ -515,7 +515,7 @@ pub(super) fn marking_controls(
         validate_notch(&notch, length).err()
     };
     if let Some(error) = &notch_error {
-        ui.colored_label(Color32::GOLD, error);
+        ui.colored_label(ui.visuals().warn_fg_color, error);
     }
     let add = ui
         .add_enabled(notch_error.is_none(), egui::Button::new("Add notch"))
@@ -666,18 +666,35 @@ fn paint_construction_preview(ui: &mut egui::Ui, points: [DVec2; 4], second: Opt
         inner.center() + Vec2::new(offset.x as f32, offset.y as f32)
     };
     let [a, b, current, proposed] = points.map(screen);
-    let reference = Color32::from_rgb(110, 180, 240);
-    let result = Color32::from_rgb(110, 220, 160);
+    let dark = ui.visuals().dark_mode;
+    let reference = if dark {
+        Color32::from_rgb(110, 180, 240)
+    } else {
+        Color32::from_rgb(0x1f, 0x6f, 0xd1)
+    };
+    let result = if dark {
+        Color32::from_rgb(110, 220, 160)
+    } else {
+        Color32::from_rgb(0x0f, 0x7f, 0x58)
+    };
+    let current_ink = ui.visuals().warn_fg_color;
+    let secondary = if dark {
+        Color32::from_rgb(215, 150, 240)
+    } else {
+        Color32::from_rgb(0x84, 0x30, 0xb8)
+    };
     painter.arrow(a, b - a, egui::Stroke::new(2., reference));
     if let Some(second) = second {
         let [c, d] = second.map(screen);
-        let color = Color32::from_rgb(215, 150, 240);
         painter.line_segment([a, proposed], egui::Stroke::new(1., reference));
-        painter.line_segment([c, proposed], egui::Stroke::new(1., color));
-        painter.arrow(c, d - c, egui::Stroke::new(2., color));
+        painter.line_segment([c, proposed], egui::Stroke::new(1., secondary));
+        painter.arrow(c, d - c, egui::Stroke::new(2., secondary));
     }
-    painter.line_segment([current, proposed], egui::Stroke::new(1., Color32::GRAY));
-    painter.circle_stroke(current, 5., egui::Stroke::new(2., Color32::GOLD));
+    painter.line_segment(
+        [current, proposed],
+        egui::Stroke::new(1., ui.visuals().weak_text_color()),
+    );
+    painter.circle_stroke(current, 5., egui::Stroke::new(2., current_ink));
     painter.circle_filled(proposed, 3., result);
     ui.horizontal_wrapped(|ui| {
         ui.colored_label(
@@ -689,9 +706,9 @@ fn paint_construction_preview(ui: &mut egui::Ui, points: [DVec2; 4], second: Opt
             },
         );
         if second.is_some() {
-            ui.colored_label(Color32::from_rgb(215, 150, 240), "→ Reference B");
+            ui.colored_label(secondary, "→ Reference B");
         }
-        ui.colored_label(Color32::GOLD, "○ Current");
+        ui.colored_label(current_ink, "○ Current");
         ui.colored_label(result, "● Proposed");
     });
     ui.small("Auto-scaled board view · Apply still validates the contour and seams.");
@@ -875,7 +892,7 @@ fn construction_controls(
             }
         }
         Err(error) => {
-            ui.colored_label(Color32::GOLD, error);
+            ui.colored_label(ui.visuals().warn_fg_color, error);
         }
     }
     let apply = ui.add_enabled(preview.is_ok(), egui::Button::new("Apply construction"));
@@ -1576,7 +1593,7 @@ impl Atelier {
             self.sewing_controls(ui);
         }
         if let Some(error) = &self.authoring.error {
-            ui.colored_label(Color32::LIGHT_RED, error);
+            ui.colored_label(ui.visuals().error_fg_color, error);
         }
         self.edge_properties(ui);
         self.dart_properties(ui);
@@ -1714,7 +1731,7 @@ impl Atelier {
                 if let Some(polygon) = panel.polygon.as_ref() {
                     if !polygon.target_diagnostics().is_empty() {
                         ui.colored_label(
-                            Color32::GOLD,
+                            ui.visuals().warn_fg_color,
                             i18n::tr(ui_lang, "A stored target length is invalid and is ignored."),
                         );
                     }

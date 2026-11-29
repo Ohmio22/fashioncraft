@@ -1496,4 +1496,58 @@ mod tests {
         display.sanitize();
         assert_eq!(display.strain_max_percent, 200.);
     }
+
+    #[test]
+    fn board_display_rail_and_popups_keep_contrast_in_light_and_dark_themes() {
+        use super::super::board_display::{composite_over, contrast_ratio};
+        use super::super::settings::{Preferences, ThemeChoice, apply};
+
+        for theme in [ThemeChoice::Light, ThemeChoice::Dark] {
+            let ctx = egui::Context::default();
+            let prefs = Preferences {
+                theme,
+                ..Preferences::default()
+            };
+            apply(&ctx, &prefs);
+            let egui_theme = match theme {
+                ThemeChoice::Light => egui::Theme::Light,
+                ThemeChoice::Dark => egui::Theme::Dark,
+            };
+            let visuals = &ctx.style_of(egui_theme).visuals;
+
+            // Rail background, separator, hover fill, and active fuchsia icon/tint
+            let rail_bg = visuals.panel_fill;
+            let sep = composite_over(visuals.widgets.noninteractive.bg_stroke.color, rail_bg);
+            let hover_bg = composite_over(visuals.widgets.hovered.bg_fill, rail_bg);
+            let accent = super::super::workspace::accent(visuals);
+            let active_bg = composite_over(accent.gamma_multiply(0.16), rail_bg);
+
+            assert_ne!(sep, rail_bg, "{theme:?}: rail separator invisible");
+            assert_ne!(hover_bg, rail_bg, "{theme:?}: rail hover fill invisible");
+            assert!(
+                contrast_ratio(visuals.text_color(), hover_bg) >= 7.0,
+                "{theme:?}: hovered icon contrast"
+            );
+            assert!(
+                contrast_ratio(accent, active_bg) >= 3.8,
+                "{theme:?}: active fuchsia accent contrast={}",
+                contrast_ratio(accent, active_bg)
+            );
+
+            // Popup legibility (panel surface, primary text, weak shortcut text, active checkmark)
+            let popup_bg = visuals.window_fill;
+            assert!(
+                contrast_ratio(visuals.text_color(), popup_bg) >= 7.0,
+                "{theme:?}: popup text contrast"
+            );
+            assert!(
+                contrast_ratio(visuals.weak_text_color(), popup_bg) >= 4.5,
+                "{theme:?}: popup weak text contrast"
+            );
+            assert!(
+                contrast_ratio(accent, popup_bg) >= 4.5,
+                "{theme:?}: popup check accent contrast"
+            );
+        }
+    }
 }

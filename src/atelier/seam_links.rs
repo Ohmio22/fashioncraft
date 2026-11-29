@@ -125,7 +125,18 @@ impl Atelier {
                     );
                     let box_rect =
                         egui::Rect::from_center_size(middle, text.size() + Vec2::new(10., 6.));
-                    painter.rect_filled(box_rect, 3., Color32::from_rgb(0xF7, 0xF7, 0xF7));
+                    let pill_fill = if !in_3d && self.prefs.pattern_display.paper {
+                        Color32::from_rgb(0xFF, 0xFF, 0xFF)
+                    } else {
+                        Color32::from_rgba_unmultiplied(0x1F, 0x20, 0x23, 240)
+                    };
+                    painter.rect_filled(box_rect, 3., pill_fill);
+                    painter.rect_stroke(
+                        box_rect,
+                        3.,
+                        Stroke::new(1., color.gamma_multiply(0.55)),
+                        egui::StrokeKind::Inside,
+                    );
                     painter.galley(box_rect.min + Vec2::new(5., 3.), text, color);
                 }
             }

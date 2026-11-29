@@ -540,7 +540,7 @@ impl Atelier {
                 egui::Align2::RIGHT_TOP,
                 i18n::tr(ui_lang, "Rulers hidden while the board is rotated"),
                 egui::FontId::proportional(11.),
-                Color32::from_gray(0x77),
+                colors.muted,
             );
             return;
         }

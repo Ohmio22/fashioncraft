@@ -1786,16 +1786,17 @@ fn show_toolbar(
                 } else {
                     play_label
                 };
+                let play_ink = if ui.visuals().dark_mode {
+                    Color32::from_rgb(0x1b, 0x1b, 0x1f)
+                } else {
+                    Color32::WHITE
+                };
                 let play = ui
                     .add(
-                        egui::Button::new(
-                            egui::RichText::new(play_text)
-                                .strong()
-                                .color(Color32::from_rgb(0x1b, 0x1b, 0x1f)),
-                        )
-                        .fill(workspace::accent(ui.visuals()))
-                        .stroke(Stroke::NONE)
-                        .min_size(Vec2::new(0., 26.)),
+                        egui::Button::new(egui::RichText::new(play_text).strong().color(play_ink))
+                            .fill(workspace::accent(ui.visuals()))
+                            .stroke(Stroke::NONE)
+                            .min_size(Vec2::new(0., 26.)),
                     )
                     .on_hover_text(format!("{play_label} · {}", i18n::tr(language, "Space")));
                 if play.clicked() {

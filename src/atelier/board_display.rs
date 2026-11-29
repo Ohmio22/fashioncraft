@@ -132,12 +132,29 @@ pub(super) struct BoardColors {
     pub(super) sheet: Color32,
     pub(super) sheet_line: Color32,
     pub(super) sheet_mark: Color32,
+    /// Bézier tangent handles on curves and internal lines.
+    pub(super) handle: Color32,
+    /// Selected internal-line anchor dots.
+    pub(super) anchor: Color32,
+    /// Freehand contour preview stroke, closing-segment stroke, and fit errors.
+    pub(super) freehand: Color32,
+    pub(super) freehand_close: Color32,
+    pub(super) error: Color32,
+    /// Piece rotation handle and readout text in Edit mode.
+    pub(super) rotate_handle: Color32,
+    /// Picked sewing endpoint highlight.
+    pub(super) seam_end: Color32,
+    /// Floating snap-target pill next to the pointer.
+    pub(super) snap_chip_fill: Color32,
+    pub(super) snap_chip_ink: Color32,
 }
 
 /// Selection fuchsia.
 pub(super) const FUCHSIA: Color32 = Color32::from_rgb(0xdd, 0x2c, 0xce);
 /// Selection fuchsia lightened for strokes on the dark board.
 pub(super) const FUCHSIA_INK: Color32 = Color32::from_rgb(0xe6, 0x5f, 0xd9);
+/// Selection fuchsia deepened for crisp contrast on warm Paper (`#f4f1ea`).
+pub(super) const FUCHSIA_PAPER: Color32 = Color32::from_rgb(0xc4, 0x18, 0xb4);
 
 /// Graphite board: the sunken board tone of the dark interface.
 const GRAPHITE: Color32 = Color32::from_rgb(0x1f, 0x20, 0x23);
@@ -160,27 +177,36 @@ impl PatternDisplay {
                     tint(34, 74, 120, 0.19),
                     tint(34, 74, 120, 0.34),
                 ],
-                piece: tint(255, 254, 250, 0.78),
-                selected: tint(0xdd, 0x2c, 0xce, 0.09),
-                hover: tint(0xdd, 0x2c, 0xce, 0.045),
-                locked: tint(255, 254, 250, 0.4),
-                silhouette: Color32::from_rgb(0xe6, 0xe1, 0xd6),
-                muted: Color32::from_rgb(0x4b, 0x4e, 0x57),
+                piece: tint(255, 254, 250, 0.68),
+                selected: tint(0xc4, 0x18, 0xb4, 0.10),
+                hover: tint(0xc4, 0x18, 0xb4, 0.055),
+                locked: tint(255, 254, 250, 0.38),
+                silhouette: Color32::from_rgb(0xc9, 0xc1, 0xb0),
+                muted: Color32::from_rgb(0x45, 0x48, 0x51),
                 sew: Color32::from_rgb(0x14, 0x15, 0x19),
                 cut: Color32::from_rgb(0x3a, 0x3c, 0x43),
                 grain: Color32::from_rgb(0x3a, 0x3c, 0x43),
                 notch: Color32::from_rgb(0x14, 0x15, 0x19),
                 label: Color32::from_rgb(0x14, 0x15, 0x19),
-                label_sub: Color32::from_rgb(0x4b, 0x4e, 0x57),
-                selection: FUCHSIA,
-                locked_ink: Color32::from_rgb(0xa8, 0xa9, 0xad),
+                label_sub: Color32::from_rgb(0x45, 0x48, 0x51),
+                selection: FUCHSIA_PAPER,
+                locked_ink: Color32::from_rgb(0x78, 0x7a, 0x82),
                 pill_fill: Color32::WHITE,
-                pill_stroke: tint(20, 21, 25, 0.2),
+                pill_stroke: tint(20, 21, 25, 0.24),
                 pill_text: Color32::from_rgb(0x17, 0x18, 0x1b),
-                warn: Color32::from_rgb(0xb0, 0x74, 0x00),
+                warn: Color32::from_rgb(0xa3, 0x62, 0x00),
                 sheet: tint(255, 255, 255, 0.45),
-                sheet_line: Color32::from_rgb(0xb6, 0xb9, 0xc0),
-                sheet_mark: Color32::from_rgb(0x6f, 0x73, 0x7b),
+                sheet_line: Color32::from_rgb(0x88, 0x8d, 0x98),
+                sheet_mark: Color32::from_rgb(0x4f, 0x54, 0x5e),
+                handle: Color32::from_rgb(0x0f, 0x69, 0xc9),
+                anchor: Color32::from_rgb(0xa6, 0x60, 0x00),
+                freehand: Color32::from_rgb(0x00, 0x73, 0xa3),
+                freehand_close: Color32::from_rgb(0xb8, 0x54, 0x00),
+                error: Color32::from_rgb(0xb3, 0x26, 0x1e),
+                rotate_handle: Color32::from_rgb(0x9a, 0x52, 0x00),
+                seam_end: Color32::from_rgb(0xc2, 0x1e, 0x78),
+                snap_chip_fill: Color32::from_rgb(0xa0, 0x12, 0x8f),
+                snap_chip_ink: Color32::WHITE,
             }
         } else {
             BoardColors {
@@ -194,7 +220,7 @@ impl PatternDisplay {
                 selected: tint(0xdd, 0x2c, 0xce, 0.075),
                 hover: tint(226, 219, 206, 0.11),
                 locked: tint(226, 219, 206, 0.035),
-                silhouette: Color32::from_rgb(0x29, 0x2a, 0x2e),
+                silhouette: Color32::from_rgb(0x37, 0x39, 0x40),
                 muted: Color32::from_rgb(0xa4, 0xa6, 0xad),
                 sew: Color32::from_rgb(0xde, 0xdf, 0xe3),
                 cut: tint(232, 232, 234, 0.5),
@@ -203,14 +229,23 @@ impl PatternDisplay {
                 label: Color32::from_rgb(0xec, 0xec, 0xee),
                 label_sub: Color32::from_rgb(0xa4, 0xa6, 0xad),
                 selection: FUCHSIA_INK,
-                locked_ink: Color32::from_rgb(0x5c, 0x5e, 0x64),
+                locked_ink: Color32::from_rgb(0x70, 0x72, 0x7a),
                 pill_fill: tint(31, 32, 35, 0.94),
                 pill_stroke: tint(255, 255, 255, 0.13),
                 pill_text: Color32::from_rgb(0xe3, 0xe3, 0xe6),
                 warn: Color32::from_rgb(0xff, 0xc1, 0x4d),
                 sheet: tint(251, 250, 247, 0.035),
-                sheet_line: tint(255, 255, 255, 0.26),
-                sheet_mark: Color32::from_rgb(0x8d, 0x8f, 0x97),
+                sheet_line: tint(255, 255, 255, 0.28),
+                sheet_mark: Color32::from_rgb(0x9a, 0x9d, 0xa6),
+                handle: Color32::from_rgb(0x93, 0xd3, 0xf5),
+                anchor: Color32::GOLD,
+                freehand: Color32::from_rgb(82, 200, 230),
+                freehand_close: Color32::from_rgb(242, 169, 67),
+                error: Color32::from_rgb(255, 160, 140),
+                rotate_handle: Color32::from_rgb(0xf0, 0x96, 0x1a),
+                seam_end: Color32::from_rgb(248, 117, 188),
+                snap_chip_fill: FUCHSIA_INK,
+                snap_chip_ink: Color32::from_rgb(0x1b, 0x1b, 0x1f),
             }
         }
     }
@@ -897,6 +932,46 @@ pub(super) fn fold_mark(a: DVec2, b: DVec2, inside: DVec2, depth: f64) -> Option
 }
 
 #[cfg(test)]
+fn srgb_luminance(c: Color32) -> f32 {
+    let ch = |v: u8| {
+        let x = f32::from(v) / 255.0;
+        if x <= 0.04045 {
+            x / 12.92
+        } else {
+            ((x + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * ch(c.r()) + 0.7152 * ch(c.g()) + 0.0722 * ch(c.b())
+}
+
+#[cfg(test)]
+pub(super) fn composite_over(fg: Color32, bg: Color32) -> Color32 {
+    if fg.a() == 255 {
+        return fg;
+    }
+    let inv = 1.0 - f32::from(fg.a()) / 255.0;
+    let mix = |f_premul: u8, b: u8| {
+        (f32::from(f_premul) + f32::from(b) * inv)
+            .round()
+            .clamp(0.0, 255.0) as u8
+    };
+    Color32::from_rgb(
+        mix(fg.r(), bg.r()),
+        mix(fg.g(), bg.g()),
+        mix(fg.b(), bg.b()),
+    )
+}
+
+#[cfg(test)]
+pub(super) fn contrast_ratio(fg: Color32, bg: Color32) -> f32 {
+    let fg = composite_over(fg, bg);
+    let la = srgb_luminance(fg);
+    let lb = srgb_luminance(bg);
+    let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
+    (hi + 0.05) / (lo + 0.05)
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use glam::DVec3;
@@ -1160,6 +1235,10 @@ mod tests {
                 assert!(
                     far(tone, FUCHSIA_INK) > 90.,
                     "{index} too close to the selection"
+                );
+                assert!(
+                    far(tone, FUCHSIA_PAPER) > 90.,
+                    "{index} too close to the Paper selection"
                 );
             }
             let first: Vec<_> = (0..7).map(|i| seam_tone(i, paper)).collect();
@@ -1551,6 +1630,68 @@ mod tests {
         );
         for paper in TilePaper::ALL {
             assert!(paper.paper().size_mm().is_some(), "{}", paper.label());
+        }
+    }
+
+    #[test]
+    fn paper_and_graphite_maintain_contrast_for_silhouette_tiles_pieces_and_overlays() {
+        for paper in [false, true] {
+            let c = PatternDisplay {
+                paper,
+                ..PatternDisplay::default()
+            }
+            .colors();
+            assert!(
+                contrast_ratio(c.silhouette, c.background) >= 1.38,
+                "paper={paper}: silhouette vs background ratio too faint: {}",
+                contrast_ratio(c.silhouette, c.background)
+            );
+            // Piece composited over silhouette must remain visibly distinct from piece over empty board.
+            let piece_over_bg = composite_over(c.piece, c.background);
+            let piece_over_sil = composite_over(c.piece, c.silhouette);
+            assert!(
+                contrast_ratio(piece_over_bg, piece_over_sil) >= 1.12,
+                "paper={paper}: silhouette disappears behind piece: {}",
+                contrast_ratio(piece_over_bg, piece_over_sil)
+            );
+
+            // Key strokes & text on board background
+            assert!(contrast_ratio(c.sew, c.background) >= 7.0);
+            assert!(contrast_ratio(c.cut, c.background) >= 3.2);
+            assert!(contrast_ratio(c.label, c.background) >= 7.0);
+            assert!(contrast_ratio(c.muted, c.background) >= 4.5);
+            assert!(contrast_ratio(c.selection, c.background) >= 4.5);
+            assert!(contrast_ratio(c.locked_ink, c.background) >= 3.0);
+            assert!(contrast_ratio(c.handle, c.background) >= 4.5);
+            assert!(contrast_ratio(c.anchor, c.background) >= 4.0);
+            assert!(contrast_ratio(c.freehand, c.background) >= 4.5);
+            assert!(contrast_ratio(c.error, c.background) >= 4.5);
+            assert!(contrast_ratio(c.rotate_handle, c.background) >= 4.5);
+            assert!(contrast_ratio(c.seam_end, c.background) >= 4.5);
+            assert!(contrast_ratio(c.snap_chip_ink, c.snap_chip_fill) >= 4.5);
+
+            // Sew lines and labels stay legible over silhouette AND translucent piece too
+            assert!(contrast_ratio(c.sew, c.silhouette) >= 6.0);
+            assert!(contrast_ratio(c.label, piece_over_sil) >= 6.0);
+
+            // Length pills & 1:1 print tiles
+            let pill = composite_over(c.pill_fill, c.background);
+            assert!(contrast_ratio(c.pill_text, pill) >= 7.0);
+            assert!(contrast_ratio(c.sheet_mark, c.background) >= 4.5);
+            assert!(contrast_ratio(c.sheet_line, c.background) >= 1.7);
+
+            // Seam chips: numbered chip text vs seam tone
+            for idx in 0..7 {
+                let tone = seam_tone(idx, paper);
+                assert!(
+                    contrast_ratio(tone, c.background) >= 3.0,
+                    "paper={paper} seam {idx}"
+                );
+                assert!(
+                    contrast_ratio(chip_ink(paper), tone) >= 3.0,
+                    "paper={paper} chip {idx}"
+                );
+            }
         }
     }
 }

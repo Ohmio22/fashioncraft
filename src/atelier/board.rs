@@ -824,6 +824,29 @@ struct LengthPill {
     selected: bool,
 }
 
+pub(super) struct ActiveToolBarColors {
+    pub(super) background: Color32,
+    pub(super) border: Color32,
+    pub(super) ink: Color32,
+    pub(super) muted: Color32,
+    pub(super) accent: Color32,
+    pub(super) chip_fill: Color32,
+    pub(super) chip_border: Color32,
+}
+
+/// Colors for the 2D active-tool status bar, derived strictly from the active theme's visuals.
+pub(super) fn active_tool_bar_colors(visuals: &egui::Visuals) -> ActiveToolBarColors {
+    ActiveToolBarColors {
+        background: visuals.panel_fill,
+        border: visuals.widgets.noninteractive.bg_stroke.color,
+        ink: visuals.text_color(),
+        muted: visuals.weak_text_color(),
+        accent: super::workspace::accent(visuals),
+        chip_fill: visuals.widgets.inactive.bg_fill,
+        chip_border: visuals.widgets.inactive.bg_stroke.color,
+    }
+}
+
 /// Chip radius, pixels (a 17 px disc).
 const CHIP_RADIUS: f32 = 8.5;
 
@@ -1193,8 +1216,9 @@ impl Atelier {
         self.paint_board(ui, rect, response);
         let board = &self.authoring.board;
         let draft = &board.freehand;
+        let colors = self.prefs.pattern_display.colors();
         let painter = ui.painter().with_clip_rect(rect);
-        let color = Color32::from_rgb(82, 200, 230);
+        let color = colors.freehand;
         if let Some(poly) = &draft.preview {
             for k in 0..poly.points.len() {
                 if let Ok(points) = poly.edge_points(k) {
@@ -1217,7 +1241,7 @@ impl Atelier {
         if let (Some(first), Some(last)) = (draft.samples.first(), draft.samples.last()) {
             painter.line_segment(
                 [board.screen(rect, *last), board.screen(rect, *first)],
-                Stroke::new(2., Color32::from_rgb(242, 169, 67)),
+                Stroke::new(2., colors.freehand_close),
             );
         }
         if let Some(error) = &draft.error {
@@ -1226,7 +1250,7 @@ impl Atelier {
                 egui::Align2::LEFT_TOP,
                 error,
                 egui::FontId::proportional(13.),
-                Color32::from_rgb(255, 160, 140),
+                colors.error,
             );
         }
     }
@@ -1406,29 +1430,32 @@ impl Atelier {
         if bar.height() < 16. || bar.width() < 80. {
             return;
         }
-        let visuals = ui.visuals();
+        let palette = active_tool_bar_colors(ui.visuals());
         let painter = ui.painter_at(bar);
-        let border = visuals.widgets.noninteractive.bg_stroke.color;
-        painter.rect_filled(bar, 0., visuals.panel_fill);
-        painter.line_segment([bar.left_top(), bar.right_top()], Stroke::new(1., border));
+        painter.rect_filled(bar, 0., palette.background);
+        painter.line_segment(
+            [bar.left_top(), bar.right_top()],
+            Stroke::new(1., palette.border),
+        );
         let Some((icon, label, keys)) = self.active_tool_2d() else {
             return;
         };
         let ui_lang = self.prefs.language;
         let mac = cfg!(target_os = "macos");
-        let ink = Color32::from_rgb(0xe8, 0xe8, 0xea);
-        let muted = Color32::from_rgb(0x9a, 0x9c, 0xa5);
-        let accent = self.prefs.pattern_display.colors().selection;
-        let chip_fill = Color32::from_rgb(0x2e, 0x2f, 0x35);
         let y = bar.center().y;
 
         let chip_width = |g: &std::sync::Arc<egui::Galley>| (g.size().x + 8.).max(17.);
         let paint_chip = |left_x: f32, g: std::sync::Arc<egui::Galley>| {
             let w = chip_width(&g);
             let r = egui::Rect::from_min_size(egui::pos2(left_x, y - 8.5), Vec2::new(w, 17.));
-            painter.rect_filled(r, 3., chip_fill);
-            painter.rect_stroke(r, 3., Stroke::new(1., border), egui::StrokeKind::Inside);
-            painter.galley(r.center() - g.size() * 0.5, g, ink);
+            painter.rect_filled(r, 3., palette.chip_fill);
+            painter.rect_stroke(
+                r,
+                3.,
+                Stroke::new(1., palette.chip_border),
+                egui::StrokeKind::Inside,
+            );
+            painter.galley(r.center() - g.size() * 0.5, g, palette.ink);
             r.right()
         };
 
@@ -1438,20 +1465,20 @@ impl Atelier {
             &painter,
             egui::Rect::from_center_size(egui::pos2(x + 7., y), Vec2::splat(14.)),
             icon,
-            accent,
+            palette.accent,
             1.4,
         );
         x += 20.;
         let name = painter.layout_no_wrap(
             i18n::tr(ui_lang, label).to_owned(),
             egui::FontId::proportional(11.5),
-            ink,
+            palette.ink,
         );
         let name_w = name.size().x;
-        painter.galley(egui::pos2(x, y - name.size().y * 0.5), name, ink);
+        painter.galley(egui::pos2(x, y - name.size().y * 0.5), name, palette.ink);
         x += name_w + 6.;
         if !keys.is_empty() {
-            let key_g = painter.layout_no_wrap(keys, egui::FontId::monospace(9.5), ink);
+            let key_g = painter.layout_no_wrap(keys, egui::FontId::monospace(9.5), palette.ink);
             x = paint_chip(x, key_g) + 8.;
         }
 
@@ -1464,12 +1491,12 @@ impl Atelier {
                     painter.layout_no_wrap(
                         super::window_tools::modifier_key(k, mac).to_owned(),
                         egui::FontId::monospace(9.5),
-                        ink,
+                        palette.ink,
                     ),
                     painter.layout_no_wrap(
                         i18n::tr(ui_lang, text).to_owned(),
                         egui::FontId::proportional(10.5),
-                        muted,
+                        palette.muted,
                     ),
                 )
             })
@@ -1497,7 +1524,7 @@ impl Atelier {
                 }
                 mx = paint_chip(mx, k) + 4.;
                 let tw = t.size().x;
-                painter.galley(egui::pos2(mx, y - t.size().y * 0.5), t, muted);
+                painter.galley(egui::pos2(mx, y - t.size().y * 0.5), t, palette.muted);
                 mx += tw;
             }
         }
@@ -1507,11 +1534,11 @@ impl Atelier {
         if hint_room > 48. {
             let mut hint = egui::text::LayoutJob::single_section(
                 i18n::tr(ui_lang, self.board_hint()).to_owned(),
-                egui::TextFormat::simple(egui::FontId::proportional(11.), muted),
+                egui::TextFormat::simple(egui::FontId::proportional(11.), palette.muted),
             );
             hint.wrap = egui::text::TextWrapping::truncate_at_width(hint_room);
             let hint = painter.layout_job(hint);
-            painter.galley(egui::pos2(x, y - hint.size().y * 0.5), hint, muted);
+            painter.galley(egui::pos2(x, y - hint.size().y * 0.5), hint, palette.muted);
         }
     }
 
@@ -2606,7 +2633,7 @@ impl Atelier {
                 .unwrap_or_default();
             if let Some(first) = diagnostics.first() {
                 ui.colored_label(
-                    Color32::from_rgb(0xB0, 0x6A, 0x00),
+                    ui.visuals().warn_fg_color,
                     format!("{} stored target(s) ignored", diagnostics.len()),
                 )
                 .on_hover_text(format!("{first}\nStored targets are ignored until corrected."));
@@ -3857,13 +3884,12 @@ impl Atelier {
                 // A locked piece offers no handle: board picking ignores it.
                 if selected && self.authoring.tool == Tool::Edit && !locked {
                     let handle = point(self.rotation_handle(i));
-                    // Amber: it carries enough contrast on both Graphite and Paper.
-                    let handle_color = Color32::from_rgb(0xE0, 0x8A, 0x00);
+                    let handle_color = colors.rotate_handle;
                     painter.line_segment(
                         [point(DVec2::new(panel.pattern.width * 0.5, 0.)), handle],
                         Stroke::new(1.5, handle_color),
                     );
-                    painter.circle_filled(handle, 8., Color32::WHITE);
+                    painter.circle_filled(handle, 8., colors.pill_fill);
                     painter.circle_stroke(handle, 8., Stroke::new(2., handle_color));
                     painter.text(
                         handle + Vec2::new(14., 0.),
@@ -3920,7 +3946,7 @@ impl Atelier {
                     let color = if locked {
                         colors.locked_ink
                     } else if end.is_some() {
-                        Color32::from_rgb(248, 117, 188)
+                        colors.seam_end
                     } else if active || grouped {
                         colors.selection
                     } else if hover {
@@ -3986,9 +4012,9 @@ impl Atelier {
                         {
                             painter.line_segment(
                                 [point(uv), point(control)],
-                                Stroke::new(1., Color32::LIGHT_BLUE),
+                                Stroke::new(1., colors.handle),
                             );
-                            painter.circle_filled(point(control), 5., Color32::LIGHT_BLUE);
+                            painter.circle_filled(point(control), 5., colors.handle);
                             smoke_targets.push((format!("handle_{j}"), point(control)));
                         }
                     }
@@ -4199,17 +4225,13 @@ impl Atelier {
                             e.panel == panel.id && e.edge.as_ref() == Some(&line.id)
                         }) {
                             for (uv, tangent) in line.points.iter().zip(&line.tangents) {
-                                painter.circle_filled(point(*uv), 4., Color32::GOLD);
+                                painter.circle_filled(point(*uv), 4., colors.anchor);
                                 let h = *uv + *tangent;
                                 painter.line_segment(
                                     [point(*uv), point(h)],
-                                    Stroke::new(1., Color32::LIGHT_BLUE),
+                                    Stroke::new(1., colors.handle),
                                 );
-                                painter.circle_stroke(
-                                    point(h),
-                                    6.,
-                                    Stroke::new(1., Color32::LIGHT_BLUE),
-                                );
+                                painter.circle_stroke(point(h), 6., Stroke::new(1., colors.handle));
                             }
                         }
                     }
@@ -4223,7 +4245,7 @@ impl Atelier {
                             && !board.point_selected(&panel.id, k)
                             && !matches!(&board.drag, Some(Drag::Marquee { points: true, .. }))
                         {
-                            painter.circle_filled(at, 2.5, Color32::from_gray(0x9A));
+                            painter.circle_filled(at, 2.5, colors.muted);
                             continue;
                         }
                         let focused = self
@@ -4798,21 +4820,17 @@ impl Atelier {
                 colors.pill_text,
             );
         };
-        // What the pointer snaps to, in a small fuchsia pill beside it.
+        // What the pointer snaps to, in a small high-contrast pill beside it.
         let chip = |painter: &egui::Painter, at: egui::Pos2, text: &str| {
             let galley = painter.layout_no_wrap(
                 text.to_owned(),
                 egui::FontId::proportional(11.),
-                Color32::from_rgb(0x1b, 0x1b, 0x1f),
+                colors.snap_chip_ink,
             );
             let min = at + Vec2::new(10., -10. - galley.size().y - 4.);
             let pill = egui::Rect::from_min_size(min, galley.size() + Vec2::new(14., 4.));
-            painter.rect_filled(pill, 9., Color32::from_rgb(0xdd, 0x2c, 0xce));
-            painter.galley(
-                min + Vec2::new(7., 2.),
-                galley,
-                Color32::from_rgb(0x1b, 0x1b, 0x1f),
-            );
+            painter.rect_filled(pill, 9., colors.snap_chip_fill);
+            painter.galley(min + Vec2::new(7., 2.), galley, colors.snap_chip_ink);
         };
         let point = |uv: DVec2| board.screen(rect, uv);
         // Live lengths of the contour being drawn, plus its running perimeter.
@@ -5898,6 +5916,48 @@ mod tests {
             assert!((rail.bottom() - status.top()).abs() < 1e-4);
             assert!((board.width() + rail.width() - outer.width()).abs() < 1e-4);
             assert!((board.height() + status.height() - outer.height()).abs() < 1e-4);
+        }
+    }
+
+    #[test]
+    fn active_tool_bar_adapts_contrast_across_light_and_dark_themes() {
+        use super::super::board_display::{composite_over, contrast_ratio};
+        use super::super::settings::{Preferences, ThemeChoice, apply};
+
+        for theme in [ThemeChoice::Light, ThemeChoice::Dark] {
+            let ctx = egui::Context::default();
+            let prefs = Preferences {
+                theme,
+                ..Preferences::default()
+            };
+            apply(&ctx, &prefs);
+            let egui_theme = match theme {
+                ThemeChoice::Light => egui::Theme::Light,
+                ThemeChoice::Dark => egui::Theme::Dark,
+            };
+            let visuals = &ctx.style_of(egui_theme).visuals;
+            let bar = active_tool_bar_colors(visuals);
+            assert!(
+                contrast_ratio(bar.ink, bar.background) >= 7.0,
+                "{theme:?}: ink vs bar bg ratio={}",
+                contrast_ratio(bar.ink, bar.background)
+            );
+            assert!(
+                contrast_ratio(bar.muted, bar.background) >= 4.5,
+                "{theme:?}: muted vs bar bg ratio={}",
+                contrast_ratio(bar.muted, bar.background)
+            );
+            assert!(
+                contrast_ratio(bar.accent, bar.background) >= 4.5,
+                "{theme:?}: accent vs bar bg ratio={}",
+                contrast_ratio(bar.accent, bar.background)
+            );
+            let chip_bg = composite_over(bar.chip_fill, bar.background);
+            assert!(
+                contrast_ratio(bar.ink, chip_bg) >= 7.0,
+                "{theme:?}: ink vs chip fill ratio={}",
+                contrast_ratio(bar.ink, chip_bg)
+            );
         }
     }
 }

@@ -465,7 +465,7 @@ impl Atelier {
         if let Some(error) = self.simulation_error.clone() {
             egui::Frame::group(ui.style()).show(ui, |ui| {
                 ui.colored_label(
-                    Color32::from_rgb(225, 120, 75),
+                    ui.visuals().error_fg_color,
                     i18n::tr(ui_lang, "SIMULATION PAUSED"),
                 );
                 ui.label(&error);
@@ -815,7 +815,7 @@ fn final_diagnostics_controls(ui: &mut egui::Ui, view: FinalDiagnosticsView<'_>)
     });
     if let Some(error) = view.error {
         ui.colored_label(
-            Color32::from_rgb(225, 120, 75),
+            ui.visuals().error_fg_color,
             format!("Final sample failed: {error}"),
         );
     }
