@@ -445,6 +445,59 @@ pub(super) fn boundary_anchor(points: &[DVec2], t: f64, side: f64) -> (DVec2, DV
     )
 }
 
+/// The seam status line of the pieces panel: ready to sew, or how many seams differ in length.
+pub(super) fn sew_status(language: Language, mismatched: usize) -> String {
+    match (language, mismatched) {
+        (Language::English, 0) => "Ready to sew".into(),
+        (Language::English, 1) => "1 seam differs in length".into(),
+        (Language::English, n) => format!("{n} seams differ in length"),
+        (Language::Spanish, 0) => "Listo para coser".into(),
+        (Language::Spanish, 1) => "1 costura con diferencia de largo".into(),
+        (Language::Spanish, n) => format!("{n} costuras con diferencia de largo"),
+    }
+}
+
+/// A signed length difference in millimetres, one decimal, with a true minus sign.
+pub(super) fn delta_text(delta_m: f64) -> String {
+    format!("{:+.1}", authoring::m_to_mm(delta_m)).replacen('-', "\u{2212}", 1)
+}
+
+/// How a piece is cut, as the pieces panel shows it: the count and a short note (on the fold,
+/// pair, mirrored), or none.
+pub(super) fn cut_badge(
+    language: Language,
+    cutting: &CutInfo,
+    on_fold: bool,
+) -> (String, Option<&'static str>) {
+    let spanish = language == Language::Spanish;
+    let note = if on_fold {
+        Some(if spanish { "Al doblez" } else { "On fold" })
+    } else if cutting.left > 0 && cutting.left == cutting.right {
+        Some(if spanish { "Par" } else { "Pair" })
+    } else if cutting.left > 0 {
+        Some(if spanish { "Espejo" } else { "Mirrored" })
+    } else {
+        None
+    };
+    (format!("×{}", cutting.right + cutting.left), note)
+}
+
+/// Fits `outline` (any units, y down) into `frame`, centred and keeping its proportions: the
+/// pieces panel's thumbnail. Empty for a degenerate outline.
+pub(super) fn thumbnail(outline: &[DVec2], frame: [DVec2; 2]) -> Vec<DVec2> {
+    let Some((lo, hi)) = authoring::arrange2d::bounds(outline) else {
+        return vec![];
+    };
+    let size = hi - lo;
+    if size.x <= 0. && size.y <= 0. {
+        return vec![];
+    }
+    let room = frame[1] - frame[0];
+    let scale = (room.x / size.x.max(1e-12)).min(room.y / size.y.max(1e-12));
+    let offset = frame[0] + (room - size * scale) * 0.5;
+    outline.iter().map(|p| offset + (*p - lo) * scale).collect()
+}
+
 /// Label for one outline segment, in the piece's local material frame (metres).
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct SegmentLabel {
@@ -884,6 +937,53 @@ mod tests {
                 assert!(!overlap, "{a:?} overlaps {b:?}");
             }
         }
+    }
+
+    #[test]
+    fn the_panel_status_and_cut_badges_read_in_both_languages() {
+        assert_eq!(sew_status(Language::English, 0), "Ready to sew");
+        assert_eq!(sew_status(Language::Spanish, 0), "Listo para coser");
+        assert_eq!(sew_status(Language::English, 2), "2 seams differ in length");
+        assert_eq!(
+            sew_status(Language::Spanish, 2),
+            "2 costuras con diferencia de largo"
+        );
+        assert_eq!(
+            sew_status(Language::Spanish, 1),
+            "1 costura con diferencia de largo"
+        );
+        assert_eq!(delta_text(0.0064), "+6.4");
+        assert_eq!(delta_text(-0.0075), "\u{2212}7.5");
+        let cut = |right, left| CutInfo {
+            right,
+            left,
+            ..Default::default()
+        };
+        assert_eq!(
+            cut_badge(Language::English, &cut(1, 0), true),
+            ("×1".into(), Some("On fold"))
+        );
+        assert_eq!(
+            cut_badge(Language::Spanish, &cut(1, 1), false),
+            ("×2".into(), Some("Par"))
+        );
+        assert_eq!(
+            cut_badge(Language::English, &cut(2, 0), false),
+            ("×2".into(), None)
+        );
+    }
+
+    #[test]
+    fn thumbnails_keep_the_outline_proportions_inside_their_frame() {
+        let outline = [(0., 0.), (0.2, 0.), (0.2, 0.6), (0., 0.6)].map(|(x, y)| DVec2::new(x, y));
+        let frame = [DVec2::new(10., 10.), DVec2::new(34., 40.)];
+        let thumb = thumbnail(&outline, frame);
+        let (lo, hi) = authoring::arrange2d::bounds(&thumb).unwrap();
+        // A tall piece fills the frame's height, is centred across and stays 1:3.
+        assert!((lo.y - 10.).abs() < 1e-9 && (hi.y - 40.).abs() < 1e-9);
+        assert!(((hi.x - lo.x) * 3. - (hi.y - lo.y)).abs() < 1e-9);
+        assert!(((lo.x + hi.x) * 0.5 - 22.).abs() < 1e-9);
+        assert!(thumbnail(&[DVec2::ZERO, DVec2::ZERO], frame).is_empty());
     }
 
     #[test]

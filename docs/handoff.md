@@ -38,6 +38,12 @@ numbered chips beside every sewn edge (amber dot past 1.0 mm without ease, `seam
 (`PatternDisplay::seam_lines`; the 3D toggle is unchanged). Length pills are placed together
 over all pieces by `board_display::stagger`, clear of chips and of each other.
 
+Pieces panel: `object_browser_ui::piece_list_row` (outline thumbnail via
+`board_display::thumbnail`, `cut_badge`), the status line `sew_status`, and numbered chips in the
+seam table (`seams_ui::paint_seam_chip`). Not done from the approved design yet: the Tools,
+States and Print artboards (walk seams, notch types on the cutting line, fold brackets, body
+guide names, allowance band fill).
+
 ## Vicu, the Assistant's mascot — 28 November 2026
 
 `src/atelier/vicu.rs` draws the Assistant's vicuña (artwork in `assets/branding/vicu/`, see its

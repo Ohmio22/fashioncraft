@@ -2569,6 +2569,7 @@ fn spanish(text: &str) -> Option<&'static str> {
         "Board" => "Tablero",
         "Graphite" => "Grafito",
         "locked" => "bloqueada",
+        "to cut" => "por cortar",
         "The dark drafting board" => "El tablero de trazado oscuro",
         "Paper / cutting table" => "Papel / mesa de corte",
         "A light cutting-table sheet for the 2D board only; menus and panels stay as they are" => {

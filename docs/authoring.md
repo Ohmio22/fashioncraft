@@ -134,6 +134,8 @@ Committed seams take their colour from their place in the seam list (`board_disp
 
 Segment lengths show as small pills outside the cutting line: on the selected piece always, on every piece with **Segment lengths** on. They never overlap each other or a chip: each takes the middle of its segment when free, else a place staggered towards the ends or further out, and is left out when none is free (`board_display::stagger`).
 
+The object browser's piece list shows a thumbnail of each piece's real outline beside its name and fabric, how many to cut (`×1`, `×2`) with a short note (**On fold**, **Pair**), and the total to cut in its title. Below it, one compact line gives the seams' state: **Ready to sew**, or **N seams differ in length** with each such seam's numbered chip and its difference in millimetres (more than 1.0 mm with no ease allowed). The seam list in the Piece inspector uses the same numbered chips and shows the difference in place of the type for those seams. English and Spanish.
+
 For an apron added to an existing shirt: draw the rectangle, place it outside the body, select its upper edge and the shirt's free hem, check correspondence, then **Sew and simulate**. For example, a 660 mm edge joined to a 560 mm hem needs explicit easing or a pattern adjustment. A newly drawn piece participates in physics even before it is sewn; without an attachment it falls.
 
 3D picking follows compiled boundary chains, including curves and the current drape. It rejects hits hidden by the avatar or other cloth: orbit to reach the back. Highlight lines are overlays and may remain visible through geometry. A whole panel can be selected by clicking its visible surface in **Edit**, **Move 3D** or **Rotate 3D**.
