@@ -108,7 +108,7 @@ fn dart_roundtrip_and_one_step_history_preserve_document() {
 }
 
 #[test]
-fn sewn_chain_heads_and_tails_on_either_side_are_protected() {
+fn sewn_chain_heads_and_tails_on_either_side_share_the_seam_around_the_mouth() {
     for slot in 0..4 {
         let mut t = fixture();
         let panel = t.panels[0].id.clone();
@@ -138,10 +138,36 @@ fn sewn_chain_heads_and_tails_on_either_side_are_protected() {
             allow_ease: true,
         });
         t.compile().unwrap();
-        let before = serde_json::to_value(&t).unwrap();
-        let err = authoring::apply(&t, dart(&t)).err().unwrap();
-        assert!(err.contains("already sewn"), "{err}");
-        assert_eq!(serde_json::to_value(&t).unwrap(), before);
+        let sewn = |t: &GarmentTemplate, side: usize| -> f64 {
+            let report = fashioncraft::garment::seam::audit::report(t).unwrap();
+            assert!(report.valid);
+            report
+                .seams
+                .iter()
+                .filter(|s| s.seam_id.starts_with("chain"))
+                .map(|s| s.lengths_m.unwrap()[side])
+                .sum()
+        };
+        // The side holding edge_1 loses the 40 mm intake; nothing else changes.
+        let side = usize::from(slot >= 2);
+        let before = [sewn(&t, 0), sewn(&t, 1)];
+        let edit = authoring::apply(&t, dart(&t)).unwrap();
+        let after = [sewn(&edit.template, 0), sewn(&edit.template, 1)];
+        assert!((before[side] - after[side] - 0.04).abs() < 1e-12, "{slot}");
+        let parts = edit
+            .template
+            .seams
+            .iter()
+            .filter(|s| s.id == "chain" || s.id.starts_with("chain_part"))
+            .count();
+        assert_eq!(parts, 2, "{slot}");
+        let mut history = History::default();
+        history.record(t.clone());
+        let undo = history.restore(&edit.template, false).unwrap();
+        assert_eq!(
+            serde_json::to_value(&undo.template).unwrap(),
+            serde_json::to_value(&t).unwrap()
+        );
     }
 }
 

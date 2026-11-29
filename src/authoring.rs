@@ -200,12 +200,14 @@ pub enum Command {
         edge: String,
         at_m: f64,
     },
-    /// Create an actual V-shaped cut-and-sewn dart along an unsewn straight
-    /// boundary. The triangular material wedge is cut away and the two new
-    /// equal-length dart legs become a persistent same-panel solver seam.
-    /// This is NOT the uncut folded-tuck model used in some garments.
-    /// Restricted to unsewn straight boundaries without targets, holes, internal
-    /// lines or linked mirrors. Stations are fractions; the apex is in metres.
+    /// Create an actual V-shaped cut-and-sewn dart along a straight boundary.
+    /// The triangular material wedge is cut away and the two new equal-length
+    /// dart legs become a persistent same-panel solver seam. A seam already on the
+    /// boundary is cut at the mouth: one part sews the stretch before it and one the
+    /// stretch after it, and the other side's stretch facing the mouth is left
+    /// unsewn. This is NOT the uncut folded-tuck model used in some garments.
+    /// Restricted to straight boundaries without targets, holes, internal lines or
+    /// linked mirrors. Stations are fractions; the apex is in metres.
     /// Adapted from Mikyle Couto's PR #66 (e3994ae8), with complete seam-reference
     /// checks and without its unrelated document, export or solver changes.
     DartCutSew {
@@ -4507,9 +4509,7 @@ pub fn apply(source: &GarmentTemplate, command: Command) -> Result<Edit, String>
                 );
             }
             // All chain segments count, including tails and trimmed/reversed sides.
-            if seam_uses(&template, &panel, &edge) {
-                return Err("Dart placement on an already sewn edge is not supported; select an unsewn boundary".into());
-            }
+            let sewn = seam_uses(&template, &panel, &edge);
             if template
                 .mirror_links
                 .iter()
@@ -4574,11 +4574,80 @@ pub fn apply(source: &GarmentTemplate, command: Command) -> Result<Edit, String>
             {
                 return Err("Dart edge identifier collision".into());
             }
+            let before = polygon.clone();
+            // Notches keep their place along the material on either side of the mouth.
+            let mut moved_notches = vec![];
+            if let Some(notches) = polygon.notches.remove(&edge) {
+                let (mut kept, mut after) = (vec![], vec![]);
+                for mut notch in notches {
+                    let old = notch.at;
+                    let clearance = markings::end_clearance(&notch) / length;
+                    if notch.at < left_t - clearance {
+                        notch.at /= left_t;
+                        moved_notches.push((old, edge.clone(), notch.at));
+                        kept.push(notch);
+                    } else if notch.at > right_t + clearance {
+                        notch.at = (notch.at - right_t) / (1. - right_t);
+                        moved_notches.push((old, trailing.clone(), notch.at));
+                        after.push(notch);
+                    } else {
+                        return Err(
+                            "A notch lies in or within 1 mm of the dart mouth; move it first"
+                                .into(),
+                        );
+                    }
+                }
+                for (target, list) in [(edge.clone(), kept), (trailing.clone(), after)] {
+                    if !list.is_empty() {
+                        polygon.notches.insert(target, list);
+                    }
+                }
+            }
+            // The boundary after the mouth is the same sewing line as the one before it.
+            if let Some(width) = polygon.seam_allowances.get(&edge).copied() {
+                polygon.seam_allowances.insert(trailing.clone(), width);
+            }
             polygon.points.splice((i + 1)..(i + 1), [left, apex, right]);
             polygon.edges.splice(
                 (i + 1)..(i + 1),
                 [first.clone(), second.clone(), trailing.clone()],
             );
+            normalize(p);
+            if sewn {
+                // The seam on the boundary is shared between the stretches either side of
+                // the mouth; the other side's stretch facing the mouth is left unsewn.
+                let pieces = [
+                    Piece::to([0., left_t], &edge, [0., 1.]),
+                    Piece::removed([left_t, right_t]),
+                    Piece::to([right_t, 1.], &trailing, [0., 1.]),
+                ];
+                let done = rewrite::remap_boundary(
+                    &mut template.seams,
+                    &panel,
+                    &edge,
+                    &pieces,
+                    &|r| sewn_edit::ref_length(source, r),
+                    &sewn_edit::part_id,
+                )?;
+                sewn_edit::carry_seam_data(&mut template, &done)?;
+            }
+            if let Some(grading) = template.grading.as_mut() {
+                apply_grading::rules_for_points_on_edge(
+                    grading,
+                    &panel,
+                    &before,
+                    &edge,
+                    &[
+                        (first.clone(), left_t),
+                        (second.clone(), (left_t + right_t) * 0.5),
+                        (trailing.clone(), right_t),
+                    ],
+                )?;
+                apply_grading::remap_notch_rules(grading, &panel, |e, at| {
+                    moved_notch(&moved_notches, &edge, e, at)
+                });
+            }
+            sewn_edit::split_measurements(&mut template, &panel, &edge, &trailing);
             // The original sew side before the first leg retains its name.
             template.seams.push(SeamSpec {
                 id: suffix,
@@ -4603,7 +4672,6 @@ pub fn apply(source: &GarmentTemplate, command: Command) -> Result<Edit, String>
                 stiffness: crate::garment::seam::DEFAULT_SEAM_STIFFNESS,
                 allow_ease: false,
             });
-            normalize(p);
             selected = Some(panel);
         }
         Command::RemovePoint { panel, point } => {
