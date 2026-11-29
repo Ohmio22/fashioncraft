@@ -259,7 +259,7 @@ impl Atelier {
                 ui.painter().circle_filled(
                     egui::pos2(rect.left() + columns.dot, rect.center().y),
                     3.5,
-                    super::seam_links::seam_color(&seam.id),
+                    super::seam_links::seam_color(&self.project.template.seams, &seam.id, false),
                 );
                 let text = |ui: &egui::Ui, text: String, color: Color32, x: f32, until: f32| {
                     let galley = egui::WidgetText::from(egui::RichText::new(text).color(color))
@@ -393,8 +393,11 @@ impl Atelier {
         ui.add_space(6.);
         ui.horizontal(|ui| {
             let (dot, _) = ui.allocate_exact_size(Vec2::splat(10.), egui::Sense::hover());
-            ui.painter()
-                .circle_filled(dot.center(), 3.5, super::seam_links::seam_color(id));
+            ui.painter().circle_filled(
+                dot.center(),
+                3.5,
+                super::seam_links::seam_color(&self.project.template.seams, id, false),
+            );
             ui.label(
                 egui::RichText::new(i18n::tr(ui_lang, "Seam"))
                     .strong()

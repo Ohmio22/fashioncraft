@@ -792,47 +792,100 @@ fn enter_freehand_draft(authoring: &mut super::authoring_ui::AuthoringUi) {
 fn board_pointer_angle(pos: egui::Pos2, rect: egui::Rect) -> f64 {
     ((pos.y - rect.center().y) as f64).atan2((pos.x - rect.center().x) as f64)
 }
-/// Rest length beside every outline segment, pushed outward from the piece so the
-/// text never sits on the cutting line. A segment shorter on screen than its label is
-/// left unlabelled until the board is zoomed in, so neighbouring labels never pile up.
-/// Presentation only.
-fn paint_segment_lengths(
+/// A numbered seam chip on the board, beside one sewn edge.
+struct SeamChip {
+    centre: egui::Pos2,
+    /// The seam's place in the seam list, from 1.
+    number: usize,
+    tone: Color32,
+    /// The seam's sides differ in length with no ease allowed.
+    warn: bool,
+    /// The seam is chosen or under the pointer.
+    emphasis: bool,
+}
+
+/// A segment's length, waiting for a place beside its segment.
+struct LengthPill {
+    /// Boxes it may take, by preference (`board_display::PILL_STOPS`, then further out).
+    candidates: Vec<[DVec2; 2]>,
+    galley: std::sync::Arc<egui::Galley>,
+    /// On the selected piece: placed first and outlined in the selection colour.
+    selected: bool,
+}
+
+/// Chip radius, pixels (a 17 px disc).
+const CHIP_RADIUS: f32 = 8.5;
+
+/// Places the length pills clear of the chips and of each other, the selected piece's first,
+/// staggered along their segments (`board_display::stagger`), then draws the pills and the
+/// chips above the pieces. A pill with no free place is left out. Presentation only.
+fn paint_pills_and_chips(
     painter: &egui::Painter,
-    point: &impl Fn(DVec2) -> egui::Pos2,
-    polygon: &PolygonPattern,
-    pixels_per_metre: f32,
+    colors: &super::board_display::BoardColors,
+    paper: bool,
+    mut pills: Vec<LengthPill>,
+    chips: &[SeamChip],
 ) {
-    let color = Color32::from_rgb(0x3E, 0x55, 0x6E);
-    let font = egui::FontId::proportional(11.);
-    for label in super::board_display::segment_labels(polygon) {
-        let galley = painter.layout_no_wrap(
-            super::board_display::length_text(label.length_m),
-            font.clone(),
-            color,
-        );
-        if !super::board_display::label_fits(label.length_m, pixels_per_metre, galley.size().x) {
+    let r = f64::from(CHIP_RADIUS) + 2.;
+    let fixed: Vec<[DVec2; 2]> = chips
+        .iter()
+        .map(|c| {
+            let at = DVec2::new(f64::from(c.centre.x), f64::from(c.centre.y));
+            [at - DVec2::splat(r), at + DVec2::splat(r)]
+        })
+        .collect();
+    pills.sort_by_key(|p| !p.selected);
+    let candidates: Vec<_> = pills.iter().map(|p| p.candidates.clone()).collect();
+    let picks = super::board_display::stagger(&fixed, &candidates);
+    for (pill, pick) in pills.into_iter().zip(picks) {
+        let Some(k) = pick else {
             continue;
+        };
+        let [lo, hi] = pill.candidates[k];
+        let rect = egui::Rect::from_min_max(
+            egui::pos2(lo.x as f32, lo.y as f32),
+            egui::pos2(hi.x as f32, hi.y as f32),
+        );
+        painter.rect_filled(rect, 3., colors.pill_fill);
+        painter.rect_stroke(
+            rect,
+            3.,
+            Stroke::new(
+                1.,
+                if pill.selected {
+                    colors.selection.gamma_multiply(0.42)
+                } else {
+                    colors.pill_stroke
+                },
+            ),
+            egui::StrokeKind::Inside,
+        );
+        let at = rect.center() - pill.galley.size() * 0.5;
+        painter.galley(at, pill.galley, colors.pill_text);
+    }
+    let ink = super::board_display::chip_ink(paper);
+    for chip in chips {
+        if chip.emphasis {
+            painter.circle_filled(
+                chip.centre,
+                CHIP_RADIUS + 4.,
+                chip.tone.gamma_multiply(0.45),
+            );
         }
-        let at = point(label.at);
-        let toward = point(label.at + label.outward * 0.01) - at;
-        let dir = if toward.length_sq() > 0. {
-            toward.normalized()
-        } else {
-            Vec2::ZERO
-        };
-        let anchor = if dir.x.abs() >= dir.y.abs() {
-            if dir.x >= 0. {
-                egui::Align2::LEFT_CENTER
-            } else {
-                egui::Align2::RIGHT_CENTER
-            }
-        } else if dir.y >= 0. {
-            egui::Align2::CENTER_TOP
-        } else {
-            egui::Align2::CENTER_BOTTOM
-        };
-        let size = galley.size();
-        painter.galley(anchor.anchor_size(at + dir * 6., size).min, galley, color);
+        painter.circle_filled(chip.centre, CHIP_RADIUS + 2., colors.background);
+        painter.circle_filled(chip.centre, CHIP_RADIUS, chip.tone);
+        painter.text(
+            chip.centre,
+            egui::Align2::CENTER_CENTER,
+            chip.number.to_string(),
+            egui::FontId::monospace(10.),
+            ink,
+        );
+        if chip.warn {
+            let dot = chip.centre + Vec2::new(6.5, -6.5);
+            painter.circle_filled(dot, 5., colors.background);
+            painter.circle_filled(dot, 3.5, colors.warn);
+        }
     }
 }
 /// Material-space extent of a piece's drawn outline. The pattern box can be larger: it also
@@ -860,10 +913,10 @@ fn paint_panel_dimensions(
     point: &impl Fn(DVec2) -> egui::Pos2,
     panel: &Panel,
     gap: f32,
+    color: Color32,
 ) {
     let (lo, hi) = outline_bounds(panel);
     let (w, h) = (hi.x - lo.x, hi.y - lo.y);
-    let color = Color32::from_rgb(0x15, 0x65, 0xC0);
     let font = egui::FontId::proportional(12.);
     let tick = 4.;
     // Width, below the bottom edge.
@@ -1596,7 +1649,11 @@ impl Atelier {
             ui.checkbox(&mut display.grain, i18n::tr(ui_lang, "Grain lines"))
                 .on_hover_text(i18n::tr(ui_lang, "Draws each piece's grain line with arrows at both ends, turned with the piece"));
             ui.checkbox(&mut display.lengths, i18n::tr(ui_lang, "Segment lengths"))
-                .on_hover_text(i18n::tr(ui_lang, "Rest length of every outline segment, in millimetres"));
+                .on_hover_text(i18n::tr(ui_lang, "Rest length of every outline segment, in millimetres; off, only the selected piece shows them"));
+            ui.checkbox(&mut display.seam_chips, i18n::tr(ui_lang, "Seam chips"))
+                .on_hover_text(i18n::tr(ui_lang, "A numbered chip in each seam's colour beside its sewn edges, the same number on both sides"));
+            ui.checkbox(&mut display.seam_lines, i18n::tr(ui_lang, "Seam guide lines"))
+                .on_hover_text(i18n::tr(ui_lang, "Dashed lines between the sewn sides of every seam; the chosen or hovered seam always shows them"));
             ui.checkbox(&mut display.grid, i18n::tr(ui_lang, "Grid"));
             // The board surface: only the 2D canvas changes, the panels keep the theme.
             ui.horizontal(|ui| {
@@ -3066,6 +3123,12 @@ impl Atelier {
                 }
             }
         }
+        // Seam chips and length pills are gathered over every piece, then placed together so
+        // no two overlap, and drawn above the pieces.
+        let seam_lengths =
+            fashioncraft::garment::grading::apply::seam_lengths(&self.project.template);
+        let mut chips: Vec<SeamChip> = vec![];
+        let mut pills: Vec<LengthPill> = vec![];
         if !self.authoring.replace {
             for (i, panel) in self.project.template.panels.iter().enumerate() {
                 let origin = self.board_origin(i);
@@ -3246,7 +3309,11 @@ impl Atelier {
                     } else if hover {
                         colors.selection.gamma_multiply(0.75)
                     } else if let Some(seam) = sewn {
-                        super::seam_links::seam_color(&seam.id)
+                        super::seam_links::seam_color(
+                            &self.project.template.seams,
+                            &seam.id,
+                            display.paper,
+                        )
                     } else if is_line {
                         colors.grain
                     } else if selected {
@@ -3254,9 +3321,14 @@ impl Atelier {
                     } else {
                         colors.sew
                     };
-                    let width = if is_line {
+                    // A sewn edge is drawn over the sewing line in its seam's colour.
+                    let width = if active || grouped {
+                        1.75
+                    } else if sewn.is_some() && !locked && end.is_none() {
+                        2.6
+                    } else if is_line {
                         1.1
-                    } else if selected || active {
+                    } else if selected {
                         1.75
                     } else {
                         1.5
@@ -3335,8 +3407,105 @@ impl Atelier {
                         }
                     }
                 }
-                if display.lengths {
-                    paint_segment_lengths(&painter, &point, poly, board.scale);
+                let side = super::board_display::outline_side(poly);
+                if display.seam_chips && !locked {
+                    for (n, seam) in self.project.template.seams.iter().enumerate() {
+                        let warn = seam_lengths.get(&seam.id).is_some_and(|lengths| {
+                            super::board_display::seam_mismatched(*lengths, seam.allow_ease)
+                        });
+                        let emphasis = self.authoring.selection.seam.as_ref() == Some(&seam.id)
+                            || seam.references().any(|r| {
+                                self.authoring
+                                    .hover_edge
+                                    .as_ref()
+                                    .is_some_and(|e| same_edge(e, r))
+                                    || self
+                                        .authoring
+                                        .edge
+                                        .as_ref()
+                                        .is_some_and(|e| same_edge(e, r))
+                            });
+                        for r in seam.references().filter(|r| r.panel == panel.id) {
+                            let Some(edge) = r.edge.as_deref() else {
+                                continue;
+                            };
+                            let Some(points) = poly.named_boundary(edge) else {
+                                continue;
+                            };
+                            let t = (r.range[0] + r.range[1]) * 0.5;
+                            let (at, outward) =
+                                super::board_display::boundary_anchor(&points, t, side);
+                            let p = point(at);
+                            let toward = point(at + outward * 0.01) - p;
+                            let dir = if toward.length_sq() > 0. {
+                                toward.normalized()
+                            } else {
+                                Vec2::ZERO
+                            };
+                            // Outside the cutting line, on the edge normal.
+                            let allowance = poly.seam_allowances.get(edge).copied().unwrap_or(0.)
+                                as f32
+                                * board.scale;
+                            chips.push(SeamChip {
+                                centre: p + dir * (allowance + 13.),
+                                number: n + 1,
+                                tone: super::seam_links::seam_color(
+                                    &self.project.template.seams,
+                                    &seam.id,
+                                    display.paper,
+                                ),
+                                warn,
+                                emphasis,
+                            });
+                        }
+                    }
+                }
+                // Segment lengths: every piece's with the option on, else the selection's.
+                if display.lengths || selected {
+                    let font = egui::FontId::monospace(10.5);
+                    for label in super::board_display::segment_labels(poly) {
+                        let Some(k) = poly.edges.iter().position(|e| e == &label.edge) else {
+                            continue;
+                        };
+                        let Ok(points) = poly.edge_points(k) else {
+                            continue;
+                        };
+                        let text =
+                            format!("{:.1}", fashioncraft::authoring::m_to_mm(label.length_m));
+                        let galley = painter.layout_no_wrap(text, font.clone(), colors.pill_text);
+                        let size = galley.size() + Vec2::new(10., 2.);
+                        if !super::board_display::label_fits(label.length_m, board.scale, size.x) {
+                            continue;
+                        }
+                        let allowance = poly.seam_allowances.get(&label.edge).copied().unwrap_or(0.)
+                            as f32
+                            * board.scale;
+                        let mut candidates = vec![];
+                        for extra in [0., 18.] {
+                            for t in super::board_display::PILL_STOPS {
+                                let (at, outward) =
+                                    super::board_display::boundary_anchor(&points, t, side);
+                                let p = point(at);
+                                let toward = point(at + outward * 0.01) - p;
+                                if toward.length_sq() <= 0. {
+                                    continue;
+                                }
+                                let dir = toward.normalized();
+                                let reach = dir.x.abs() * size.x * 0.5 + dir.y.abs() * size.y * 0.5;
+                                let centre = p + dir * (allowance + 6. + extra + reach);
+                                let r = egui::Rect::from_center_size(centre, size);
+                                candidates.push([
+                                    DVec2::new(f64::from(r.min.x), f64::from(r.min.y)),
+                                    DVec2::new(f64::from(r.max.x), f64::from(r.max.y)),
+                                ]);
+                            }
+                        }
+                        pills.push(LengthPill {
+                            candidates,
+                            galley,
+                            selected,
+                        });
+                    }
                 }
                 if selected && self.authoring.tool == Tool::Edit {
                     for line in &poly.lines {
@@ -3566,11 +3735,12 @@ impl Atelier {
                     painter.circle_stroke(at, 2.5, Stroke::new(1., Color32::from_rgb(90, 60, 0)));
                 }
                 if selected {
-                    let gap = if display.lengths { 30. } else { 14. };
-                    paint_panel_dimensions(&painter, &point, panel, gap);
+                    let gap = 34.;
+                    paint_panel_dimensions(&painter, &point, panel, gap, colors.muted);
                 }
             }
         }
+        paint_pills_and_chips(&painter, &colors, display.paper, pills, &chips);
         if self.authoring.tool == Tool::Edit
             && let Some(draft) = &self.authoring.dart
             && let Some(i) = self

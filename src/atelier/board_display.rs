@@ -43,6 +43,12 @@ pub(super) struct PatternDisplay {
     pub(super) paper: bool,
     /// Each piece's grain line, with an arrow at each end.
     pub(super) grain: bool,
+    /// A numbered chip in the seam's colour beside each sewn edge, the same number on both
+    /// sides of the seam.
+    pub(super) seam_chips: bool,
+    /// The dashed guide lines between the sewn sides of every seam. Off by default: the chips
+    /// pair the edges, and the chosen or hovered seam always shows its lines.
+    pub(super) seam_lines: bool,
 }
 
 /// The board's colours for one surface: background, the three grid levels, piece fills and
@@ -74,6 +80,12 @@ pub(super) struct BoardColors {
     pub(super) selection: Color32,
     /// Lines of pieces locked in 2D.
     pub(super) locked_ink: Color32,
+    /// Length pills: fill, border and text.
+    pub(super) pill_fill: Color32,
+    pub(super) pill_stroke: Color32,
+    pub(super) pill_text: Color32,
+    /// A seam whose sides differ in length.
+    pub(super) warn: Color32,
 }
 
 /// Selection fuchsia.
@@ -115,6 +127,10 @@ impl PatternDisplay {
                 label_sub: Color32::from_rgb(0x4b, 0x4e, 0x57),
                 selection: FUCHSIA,
                 locked_ink: Color32::from_rgb(0xa8, 0xa9, 0xad),
+                pill_fill: Color32::WHITE,
+                pill_stroke: tint(20, 21, 25, 0.2),
+                pill_text: Color32::from_rgb(0x17, 0x18, 0x1b),
+                warn: Color32::from_rgb(0xb0, 0x74, 0x00),
             }
         } else {
             BoardColors {
@@ -137,6 +153,10 @@ impl PatternDisplay {
                 label_sub: Color32::from_rgb(0xa4, 0xa6, 0xad),
                 selection: FUCHSIA_INK,
                 locked_ink: Color32::from_rgb(0x5c, 0x5e, 0x64),
+                pill_fill: tint(31, 32, 35, 0.94),
+                pill_stroke: tint(255, 255, 255, 0.13),
+                pill_text: Color32::from_rgb(0xe3, 0xe3, 0xe6),
+                warn: Color32::from_rgb(0xff, 0xc1, 0x4d),
             }
         }
     }
@@ -183,6 +203,8 @@ impl Default for PatternDisplay {
             measurements: true,
             paper: false,
             grain: true,
+            seam_chips: true,
+            seam_lines: false,
         }
     }
 }
@@ -318,6 +340,111 @@ pub(super) fn level_span(ring: &[DVec2], at: DVec2) -> Option<f64> {
         .map(|[left, right]| right - left)
 }
 
+/// Seam colours on Graphite, in seam order. None is near the selection fuchsia, so a sewn edge
+/// never reads as a selected one.
+const SEAM_GRAPHITE: [Color32; 7] = [
+    Color32::from_rgb(0x6c, 0xb4, 0xff),
+    Color32::from_rgb(0xf5, 0xb5, 0x4a),
+    Color32::from_rgb(0x5f, 0xd3, 0xa0),
+    Color32::from_rgb(0xff, 0x8a, 0x6b),
+    Color32::from_rgb(0xa9, 0x9b, 0xff),
+    Color32::from_rgb(0xd4, 0xc0, 0x8a),
+    Color32::from_rgb(0x9b, 0xd4, 0x6a),
+];
+/// The same seven hues, darkened to read on Paper.
+const SEAM_PAPER: [Color32; 7] = [
+    Color32::from_rgb(0x1f, 0x6f, 0xd1),
+    Color32::from_rgb(0xa3, 0x5f, 0x00),
+    Color32::from_rgb(0x0f, 0x7f, 0x58),
+    Color32::from_rgb(0xc2, 0x41, 0x2d),
+    Color32::from_rgb(0x6a, 0x4f, 0xd6),
+    Color32::from_rgb(0x7c, 0x64, 0x20),
+    Color32::from_rgb(0x3f, 0x7d, 0x12),
+];
+
+/// The colour of the seam at `index` in the garment's seam list: the chip numbered `index + 1`
+/// on the board, in the seam list and in 3D all share it.
+pub(super) fn seam_tone(index: usize, paper: bool) -> Color32 {
+    let palette = if paper { &SEAM_PAPER } else { &SEAM_GRAPHITE };
+    palette[index % palette.len()]
+}
+
+/// Ink for the number on a seam chip: dark on Graphite's light tones, white on Paper's.
+pub(super) fn chip_ink(paper: bool) -> Color32 {
+    if paper {
+        Color32::WHITE
+    } else {
+        Color32::from_rgb(0x14, 0x14, 0x17)
+    }
+}
+
+/// Two sewn sides differing by more than this, metres, with no ease allowed, are flagged.
+pub(super) const SEAM_MISMATCH_M: f64 = 0.001;
+
+/// Whether a seam's sides `(a, b)` (metres) differ enough to flag: more than
+/// [`SEAM_MISMATCH_M`] apart without ease allowed. Eased seams gather on purpose.
+pub(super) fn seam_mismatched(lengths: (f64, f64), allow_ease: bool) -> bool {
+    !allow_ease && (lengths.0 - lengths.1).abs() > SEAM_MISMATCH_M
+}
+
+/// One label that wants a place on the board: the screen boxes it may take, in order of
+/// preference (pixels, min and max corners).
+pub(super) type Candidates = Vec<[DVec2; 2]>;
+
+/// Places labels without overlap: each takes its first candidate box clear of the `fixed`
+/// boxes and of the labels placed before it, or none when every candidate is taken. Returns
+/// the chosen candidate index per label. Labels earlier in the list win.
+pub(super) fn stagger(fixed: &[[DVec2; 2]], labels: &[Candidates]) -> Vec<Option<usize>> {
+    let overlaps = |a: &[DVec2; 2], b: &[DVec2; 2]| {
+        a[0].x < b[1].x && b[0].x < a[1].x && a[0].y < b[1].y && b[0].y < a[1].y
+    };
+    let mut taken: Vec<[DVec2; 2]> = fixed.to_vec();
+    labels
+        .iter()
+        .map(|candidates| {
+            let pick = candidates
+                .iter()
+                .position(|c| !taken.iter().any(|t| overlaps(c, t)))?;
+            taken.push(candidates[pick]);
+            Some(pick)
+        })
+        .collect()
+}
+
+/// Where along a segment a length pill may sit, as arclength fractions, in order of preference:
+/// the middle first, then staggered towards the ends.
+pub(super) const PILL_STOPS: [f64; 5] = [0.5, 0.32, 0.68, 0.2, 0.8];
+
+/// +1 when the outline runs counter-clockwise in material coordinates, −1 otherwise: the sign
+/// that turns a segment's tangent into its outward normal.
+pub(super) fn outline_side(polygon: &PolygonPattern) -> f64 {
+    let area: f64 = (0..polygon.points.len())
+        .map(|i| {
+            let a = polygon.points[i];
+            let b = polygon.points[(i + 1) % polygon.points.len()];
+            a.perp_dot(b)
+        })
+        .sum();
+    if area >= 0. { 1. } else { -1. }
+}
+
+/// The point at arclength fraction `t` of a sampled boundary and the unit normal there on the
+/// `side` of [`outline_side`] (outward for an outline segment).
+pub(super) fn boundary_anchor(points: &[DVec2], t: f64, side: f64) -> (DVec2, DVec2) {
+    let at = curves::arclength_point(points, t);
+    let ahead = curves::arclength_point(points, (t + 0.03).min(1.))
+        - curves::arclength_point(points, (t - 0.03).max(0.));
+    let tangent = if ahead.length_squared() > 1e-18 {
+        ahead
+    } else {
+        points[points.len() - 1] - points[0]
+    };
+    (
+        at,
+        (DVec2::new(tangent.y, -tangent.x) * side).normalize_or_zero(),
+    )
+}
+
 /// Label for one outline segment, in the piece's local material frame (metres).
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct SegmentLabel {
@@ -409,11 +536,6 @@ pub(super) fn grain_arrowheads(a: DVec2, b: DVec2, size: f64) -> [[DVec2; 3]; 2]
     [head(b, -d), head(a, d)]
 }
 
-/// Millimetre readout used on the board, one decimal like the rest of the board.
-pub(super) fn length_text(length_m: f64) -> String {
-    format!("{:.1} mm", authoring::m_to_mm(length_m))
-}
-
 /// Whether a placement leaves the piece facing the front camera unrotated: then its material
 /// frame and the front view of the avatar differ only by a translation and a flip of v.
 pub(super) fn is_front_aligned(placement: &Placement) -> bool {
@@ -482,7 +604,7 @@ mod tests {
             assert!((label.at - centre).dot(label.outward) > 0., "{label:?}");
         }
         assert_eq!(labels[0].at, DVec2::new(0.2, 0.));
-        assert_eq!(length_text(labels[1].length_m), "600.0 mm");
+        assert_eq!(authoring::m_to_mm(labels[1].length_m), 600.);
     }
 
     #[test]
@@ -689,6 +811,79 @@ mod tests {
         assert_eq!(level_span(&tee, DVec2::new(150., 120.)), Some(100.));
         // Beside the body, under a sleeve: outside the piece.
         assert_eq!(level_span(&tee, DVec2::new(40., 120.)), None);
+    }
+
+    #[test]
+    fn seam_colours_follow_seam_order_and_stay_clear_of_the_selection_fuchsia() {
+        // Hue distance in RGB, a rough but monotone stand-in for perceived difference.
+        let far = |a: Color32, b: Color32| {
+            let d = |x: u8, y: u8| (f64::from(x) - f64::from(y)).powi(2);
+            (d(a.r(), b.r()) + d(a.g(), b.g()) + d(a.b(), b.b())).sqrt()
+        };
+        for paper in [false, true] {
+            for index in 0..14 {
+                let tone = seam_tone(index, paper);
+                assert_eq!(
+                    tone,
+                    seam_tone(index + 7, paper),
+                    "the palette repeats every 7"
+                );
+                assert!(
+                    far(tone, FUCHSIA) > 90.,
+                    "{index} too close to the selection"
+                );
+                assert!(
+                    far(tone, FUCHSIA_INK) > 90.,
+                    "{index} too close to the selection"
+                );
+            }
+            let first: Vec<_> = (0..7).map(|i| seam_tone(i, paper)).collect();
+            for (i, a) in first.iter().enumerate() {
+                for b in &first[i + 1..] {
+                    assert_ne!(a, b);
+                }
+            }
+        }
+        assert_ne!(seam_tone(0, false), seam_tone(0, true));
+    }
+
+    #[test]
+    fn seams_are_flagged_past_a_millimetre_unless_eased() {
+        assert!(!seam_mismatched((0.3555, 0.3557), false));
+        assert!(seam_mismatched((0.1328, 0.1392), false));
+        assert!(!seam_mismatched((0.1328, 0.1392), true));
+        assert!(seam_mismatched((0.2520, 0.2445), false));
+    }
+
+    #[test]
+    fn staggered_labels_never_overlap_and_prefer_their_first_place() {
+        let at = |x: f64, y: f64| [DVec2::new(x, y), DVec2::new(x + 40., y + 15.)];
+        let chip = [at(100., 100.)];
+        let labels = vec![
+            // Free: takes its first choice.
+            vec![at(0., 0.), at(0., 30.)],
+            // Its first choice is the first label's place, its second is free.
+            vec![at(10., 5.), at(10., 40.)],
+            // Every choice is taken by the chip or a label: left out.
+            vec![at(100., 100.), at(20., 10.)],
+            // Under the chip at first, then free.
+            vec![at(110., 105.), at(200., 0.)],
+        ];
+        let picks = stagger(&chip, &labels);
+        assert_eq!(picks, vec![Some(0), Some(1), None, Some(1)]);
+        let placed: Vec<[DVec2; 2]> = picks
+            .iter()
+            .zip(&labels)
+            .filter_map(|(p, c)| p.map(|i| c[i]))
+            .chain(chip)
+            .collect();
+        for (i, a) in placed.iter().enumerate() {
+            for b in &placed[i + 1..] {
+                let overlap =
+                    a[0].x < b[1].x && b[0].x < a[1].x && a[0].y < b[1].y && b[0].y < a[1].y;
+                assert!(!overlap, "{a:?} overlaps {b:?}");
+            }
+        }
     }
 
     #[test]

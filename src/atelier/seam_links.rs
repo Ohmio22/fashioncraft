@@ -3,21 +3,20 @@ use super::{board::same_edge, *};
 use fashioncraft::garment::seam::{BoundaryCurve, BoundaryRef, StitchGuide};
 use glam::{DVec2, DVec3};
 
-pub(super) fn seam_color(id: &str) -> Color32 {
-    const COLORS: [Color32; 8] = [
-        Color32::from_rgb(104, 205, 220),
-        Color32::from_rgb(237, 174, 105),
-        Color32::from_rgb(185, 155, 230),
-        Color32::from_rgb(137, 207, 151),
-        Color32::from_rgb(233, 137, 166),
-        Color32::from_rgb(130, 171, 238),
-        Color32::from_rgb(209, 207, 123),
-        Color32::from_rgb(218, 154, 219),
-    ];
-    let hash = id
-        .bytes()
-        .fold(2166136261_u32, |h, b| (h ^ b as u32).wrapping_mul(16777619));
-    COLORS[hash as usize % COLORS.len()]
+/// A seam's colour: by its place in the garment's seam list, so the chip numbered `n` on the
+/// board, the seam list and the 3D links agree (`board_display::seam_tone`). A seam not in the
+/// list (a preview) takes a colour from its id. `paper` picks the tones that read on the Paper
+/// board; panels and the 3D view use the Graphite ones.
+pub(super) fn seam_color(
+    seams: &[fashioncraft::garment::seam::SeamSpec],
+    id: &str,
+    paper: bool,
+) -> Color32 {
+    let index = seams.iter().position(|s| s.id == id).unwrap_or_else(|| {
+        id.bytes()
+            .fold(2166136261_u32, |h, b| (h ^ b as u32).wrapping_mul(16777619)) as usize
+    });
+    super::board_display::seam_tone(index, paper)
 }
 
 impl Atelier {
@@ -148,10 +147,21 @@ impl Atelier {
                 .hover_edge
                 .as_ref()
                 .is_some_and(|e| spec.references().any(|r| same_edge(e, r)));
-            if self.seam_links || selected || hover {
+            // On the board the chips pair the edges; the dashed guides are an option there,
+            // and the chosen or hovered seam always shows them.
+            let shown = if in_3d {
+                self.seam_links
+            } else {
+                self.prefs.pattern_display.seam_lines
+            };
+            if shown || selected || hover {
                 draw(
                     &seam.guides,
-                    seam_color(&seam.id),
+                    seam_color(
+                        &self.project.template.seams,
+                        &seam.id,
+                        !in_3d && self.prefs.pattern_display.paper,
+                    ),
                     selected || hover,
                     &seam.id,
                 );

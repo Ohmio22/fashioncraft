@@ -545,6 +545,8 @@ mod tests {
                 ruler_unit: super::super::board_guides::RulerUnit::Inch,
                 measurements: false,
                 paper: true,
+                seam_chips: false,
+                seam_lines: true,
                 grain: false,
             },
             dt: 1.0 / 120.0,

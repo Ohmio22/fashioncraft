@@ -650,7 +650,11 @@ impl Atelier {
             s.references().map(|r| {
                 (
                     r.clone(),
-                    super::seam_links::seam_color(&s.id),
+                    super::seam_links::seam_color(
+                        &self.project.template.seams,
+                        &s.id,
+                        !in_3d && self.prefs.pattern_display.paper,
+                    ),
                     None,
                     self.authoring.selection.seam.as_ref() == Some(&s.id),
                 )

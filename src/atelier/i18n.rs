@@ -1475,8 +1475,16 @@ fn spanish(text: &str) -> Option<&'static str> {
             "Remodelar el avatar a estas medidas y confirmarlo como un avatar importado"
         }
         "Rest" => "Reposo",
-        "Rest length of every outline segment, in millimetres" => {
-            "Largo en reposo de cada segmento del contorno, en milímetros"
+        "Rest length of every outline segment, in millimetres; off, only the selected piece shows them" => {
+            "Largo en reposo de cada segmento del contorno, en milímetros; desactivado, solo la pieza seleccionada los muestra"
+        }
+        "Seam chips" => "Chips de costura",
+        "A numbered chip in each seam's colour beside its sewn edges, the same number on both sides" => {
+            "Un chip numerado del color de cada costura junto a sus bordes cosidos, con el mismo número en ambos lados"
+        }
+        "Seam guide lines" => "Líneas guía de costura",
+        "Dashed lines between the sewn sides of every seam; the chosen or hovered seam always shows them" => {
+            "Líneas discontinuas entre los lados cosidos de cada costura; la costura elegida o bajo el puntero siempre las muestra"
         }
         "Restore" => "Restaurar",
         "Reverse" => "Invertir",

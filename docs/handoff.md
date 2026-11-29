@@ -32,6 +32,12 @@ width at its middle (`level_span`) and laid out with the grain line so they neve
 (`label_layout`). Limit: the allowance band between the two lines is not filled (egui fills only
 convex shapes; the band would need its own triangulation).
 
+Seams: colour by seam index (`seam_links::seam_color(seams, id, paper)` → `board_display::seam_tone`),
+numbered chips beside every sewn edge (amber dot past 1.0 mm without ease, `seam_mismatched`),
+2D dashed guides only for the chosen/hovered seam unless **Seam guide lines** is on
+(`PatternDisplay::seam_lines`; the 3D toggle is unchanged). Length pills are placed together
+over all pieces by `board_display::stagger`, clear of chips and of each other.
+
 ## Vicu, the Assistant's mascot — 28 November 2026
 
 `src/atelier/vicu.rs` draws the Assistant's vicuña (artwork in `assets/branding/vicu/`, see its
