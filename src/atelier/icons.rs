@@ -1900,7 +1900,8 @@ pub(super) fn glyph(
 /// solid accent squares shouted over the work.
 fn button_fill(visuals: &egui::Visuals, active: bool, hovered: bool) -> Color32 {
     if active {
-        super::workspace::accent(visuals).gamma_multiply(if hovered { 0.30 } else { 0.20 })
+        // The tool in use: a soft accent tint behind an accent glyph.
+        super::workspace::accent(visuals).gamma_multiply(if hovered { 0.26 } else { 0.16 })
     } else if hovered {
         visuals.widgets.hovered.bg_fill
     } else {

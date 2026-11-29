@@ -1486,6 +1486,14 @@ fn spanish(text: &str) -> Option<&'static str> {
         "On fold" => "Al doblez",
         "Fold edge missing" => "Falta el borde de doblez",
         "Start a pattern" => "Empieza un patrón",
+        "15° steps" => "pasos de 15°",
+        "no snapping" => "sin imán",
+        "last point" => "último punto",
+        "close" => "cerrar",
+        "finish" => "terminar",
+        "cancel" => "cancelar",
+        "nudge 1 mm" => "mover 1 mm",
+        "delete point" => "borrar punto",
         "Pen: click for corners, drag for curves" => {
             "Pluma: clic para esquinas, arrastrar para curvas"
         }

@@ -1368,6 +1368,125 @@ impl Atelier {
         }
     }
 
+    /// The active tool strip at the top of the board: the tool's glyph in fuchsia, its name,
+    /// its key and what it does, and under them what the modifier keys do with it.
+    fn paint_active_tool(
+        &self,
+        painter: &egui::Painter,
+        rect: egui::Rect,
+        colors: &super::board_display::BoardColors,
+    ) {
+        let Some((icon, label, keys)) = self.active_tool_2d() else {
+            return;
+        };
+        let ui_lang = self.prefs.language;
+        let mac = cfg!(target_os = "macos");
+        let room = (rect.width() - 220.).max(120.);
+        let name = painter.layout_no_wrap(
+            i18n::tr(ui_lang, label).to_owned(),
+            egui::FontId::proportional(12.),
+            colors.label,
+        );
+        let key = (!keys.is_empty())
+            .then(|| painter.layout_no_wrap(keys, egui::FontId::monospace(10.), colors.label));
+        let mut hint = egui::text::LayoutJob::single_section(
+            i18n::tr(ui_lang, self.board_hint()).to_owned(),
+            egui::TextFormat::simple(egui::FontId::proportional(11.), colors.muted),
+        );
+        hint.wrap = egui::text::TextWrapping::truncate_at_width(room * 0.6);
+        let hint = painter.layout_job(hint);
+        let drafting = !self.authoring.draft.is_empty();
+        let modifiers: Vec<_> = super::window_tools::tool_modifiers(self.authoring.tool, drafting)
+            .into_iter()
+            .map(|(k, text)| {
+                (
+                    painter.layout_no_wrap(
+                        super::window_tools::modifier_key(k, mac).to_owned(),
+                        egui::FontId::monospace(10.),
+                        colors.label,
+                    ),
+                    painter.layout_no_wrap(
+                        i18n::tr(ui_lang, text).to_owned(),
+                        egui::FontId::proportional(11.),
+                        colors.muted,
+                    ),
+                )
+            })
+            .collect();
+        let chip_width = |g: &std::sync::Arc<egui::Galley>| (g.size().x + 8.).max(18.);
+        let first = 16.
+            + 8.
+            + name.size().x
+            + key.as_ref().map_or(0., |k| 6. + chip_width(k))
+            + 10.
+            + hint.size().x;
+        let second: f32 = modifiers
+            .iter()
+            .map(|(k, t)| chip_width(k) + 5. + t.size().x + 12.)
+            .sum();
+        let width = first.max(second - 12.) + 24.;
+        let height = if modifiers.is_empty() { 30. } else { 54. };
+        let top = rect.top()
+            + 10.
+            + if self.prefs.pattern_display.rulers && self.rulers_active() {
+                18.
+            } else {
+                0.
+            };
+        let strip = egui::Rect::from_min_size(
+            egui::pos2(rect.center().x - width * 0.5, top),
+            Vec2::new(width, height),
+        );
+        painter.rect_filled(strip, 5., colors.pill_fill);
+        painter.rect_stroke(
+            strip,
+            5.,
+            Stroke::new(1., colors.pill_stroke),
+            egui::StrokeKind::Inside,
+        );
+        let chip = |at: egui::Pos2, g: std::sync::Arc<egui::Galley>| {
+            let r = egui::Rect::from_min_size(
+                egui::pos2(at.x, at.y - 9.),
+                Vec2::new(chip_width(&g), 18.),
+            );
+            painter.rect_filled(r, 3., colors.background);
+            painter.rect_stroke(
+                r,
+                3.,
+                Stroke::new(1., colors.pill_stroke),
+                egui::StrokeKind::Inside,
+            );
+            painter.galley(r.center() - g.size() * 0.5, g, colors.label);
+            r.right()
+        };
+        let mut x = strip.left() + 12.;
+        let y = strip.top() + 15.;
+        super::icons::glyph(
+            painter,
+            egui::Rect::from_center_size(egui::pos2(x + 8., y), Vec2::splat(16.)),
+            icon,
+            colors.selection,
+            1.5,
+        );
+        x += 24.;
+        let name_width = name.size().x;
+        painter.galley(egui::pos2(x, y - name.size().y * 0.5), name, colors.label);
+        x += name_width + 6.;
+        if let Some(key) = key {
+            x = chip(egui::pos2(x, y), key);
+        }
+        x += 10.;
+        painter.galley(egui::pos2(x, y - hint.size().y * 0.5), hint, colors.muted);
+        let mut x = strip.left() + 12.;
+        let y = strip.top() + 39.;
+        for (key, text) in modifiers {
+            x = chip(egui::pos2(x, y), key) + 5.;
+            let w = text.size().x;
+            painter.galley(egui::pos2(x, y - text.size().y * 0.5), text, colors.muted);
+            x += w + 12.;
+        }
+    }
+
     /// What an empty board offers: how to start a pattern, with the active keyboard map's
     /// keys. Presentation only; the hints name tools and menus that exist.
     fn paint_empty_board(
@@ -4162,20 +4281,41 @@ impl Atelier {
                 self.authoring.draft[k + 1] - self.authoring.tangents[k + 1],
                 self.authoring.draft[k + 1],
             ];
+            // The contour being drawn is the selection's: fuchsia, as it will be once made.
             if let Ok(samples) = fashioncraft::garment::curves::flatten(p, 0.00025) {
                 painter.add(egui::Shape::line(
                     samples.into_iter().map(point).collect(),
-                    Stroke::new(2., Color32::LIGHT_BLUE),
+                    Stroke::new(1.75, colors.selection),
                 ));
             }
         }
         for (k, p) in self.authoring.draft.iter().enumerate() {
-            painter.circle_filled(point(*p), if k == 0 { 6. } else { 4. }, Color32::GOLD);
             if self.authoring.tangents[k].length_squared() > 1e-10 {
                 let h = point(*p + self.authoring.tangents[k]);
-                painter.line_segment([point(*p), h], Stroke::new(1., Color32::LIGHT_BLUE));
-                painter.circle_filled(h, 4., Color32::LIGHT_BLUE);
+                painter.line_segment(
+                    [point(*p), h],
+                    Stroke::new(1., colors.selection.gamma_multiply(0.85)),
+                );
+                painter.circle_filled(h, 3.5, colors.selection);
             }
+            // Square nodes: the first one filled, where a click closes the contour.
+            let node =
+                egui::Rect::from_center_size(point(*p), Vec2::splat(if k == 0 { 8. } else { 6. }));
+            painter.rect_filled(
+                node,
+                0.,
+                if k == 0 {
+                    colors.selection
+                } else {
+                    colors.background
+                },
+            );
+            painter.rect_stroke(
+                node,
+                0.,
+                Stroke::new(1.5, colors.selection),
+                egui::StrokeKind::Middle,
+            );
         }
         if matches!(self.authoring.tool, Tool::Ellipse | Tool::Sector)
             && self.authoring.draft.len() == 4
@@ -4197,7 +4337,7 @@ impl Atelier {
                             .into_iter()
                             .map(|uv| point(uv + self.authoring.draft[0]))
                             .collect(),
-                        Stroke::new(2., Color32::from_rgb(40, 150, 220)),
+                        Stroke::new(1.75, colors.selection),
                     ));
                 }
             }
@@ -4208,11 +4348,36 @@ impl Atelier {
                     point(self.authoring.draft[3]),
                     point(self.authoring.draft[0]),
                 ],
-                Stroke::new(2., Color32::LIGHT_BLUE),
+                Stroke::new(1.75, colors.selection),
             );
         }
+        // A shape dragged out shows its size live, in the middle of it.
+        if matches!(
+            self.authoring.tool,
+            Tool::Rectangle | Tool::Ellipse | Tool::Sector
+        ) && self.authoring.draft.len() == 4
+        {
+            let size = (self.authoring.draft[2] - self.authoring.draft[0]).abs();
+            paint_pill(
+                &painter,
+                &colors,
+                point((self.authoring.draft[0] + self.authoring.draft[2]) * 0.5),
+                egui::Align2::CENTER_CENTER,
+                format!(
+                    "{:.1} × {:.1} mm",
+                    authoring::m_to_mm(size.x),
+                    authoring::m_to_mm(size.y)
+                ),
+                colors.selection.gamma_multiply(0.6),
+                colors.pill_text,
+            );
+        }
+        // Where the raw pointer is, faintly, when the snapped rubber segment is elsewhere.
         if let (Some(last), Some(pos)) = (self.authoring.draft.last(), response.hover_pos()) {
-            painter.line_segment([point(*last), pos], Stroke::new(1., Color32::GRAY));
+            painter.line_segment(
+                [point(*last), pos],
+                Stroke::new(1., colors.muted.gamma_multiply(0.35)),
+            );
         }
         {
             // A scale bar of a round length about 80 points long, as on a drawing, instead of
@@ -4347,6 +4512,7 @@ impl Atelier {
         // A board capture shows the drawing, not where the pointer happens to hover.
         if !self.authoring.board.media.capturing() {
             self.paint_drafting(&painter, rect, response);
+            self.paint_active_tool(&painter, rect, &colors);
         }
         self.paint_sewing_ranges(ui, rect, false);
     }
@@ -4357,7 +4523,25 @@ impl Atelier {
         let ui_lang = self.prefs.language;
         let board = &self.authoring.board;
         let font = egui::FontId::proportional(12.);
-        let label = Color32::from_rgb(0x15, 0x65, 0xC0);
+        let colors = self.prefs.pattern_display.colors();
+        let label = colors.muted;
+        // Live numbers in pills, as the board's length pills: quiet, fuchsia-edged for the
+        // value being changed now.
+        let pill = |at: egui::Pos2, text: String, live: bool| {
+            paint_pill(
+                painter,
+                &colors,
+                at,
+                egui::Align2::CENTER_BOTTOM,
+                text,
+                if live {
+                    colors.selection.gamma_multiply(0.6)
+                } else {
+                    colors.pill_stroke
+                },
+                colors.pill_text,
+            );
+        };
         // What the pointer snaps to, in a small fuchsia pill beside it.
         let chip = |painter: &egui::Painter, at: egui::Pos2, text: &str| {
             let galley = painter.layout_no_wrap(
@@ -4388,12 +4572,10 @@ impl Atelier {
                 let length = fashioncraft::garment::curves::flatten(curve, 0.00025)
                     .map(|samples| polyline_length(&samples))
                     .unwrap_or_else(|_| draft[k].distance(draft[k + 1]));
-                painter.text(
-                    point((draft[k] + draft[k + 1]) * 0.5) + Vec2::new(0., -8.),
-                    egui::Align2::CENTER_BOTTOM,
-                    format!("{:.1} mm", length * 1000.),
-                    font.clone(),
-                    label,
+                pill(
+                    point((draft[k] + draft[k + 1]) * 0.5) + Vec2::new(0., -6.),
+                    format!("{:.1}", length * 1000.),
+                    false,
                 );
             }
             painter.text(
@@ -4405,22 +4587,23 @@ impl Atelier {
                     draft.len()
                 ),
                 font.clone(),
-                Color32::from_gray(0x44),
+                colors.muted,
             );
         }
         // The rubber segment to the snapped cursor: length and corner angle.
         if let (Some(last), Some(snap)) = (draft.last(), board.hover_snap) {
             let (a, b) = (point(*last), point(snap.point));
-            painter.line_segment(
-                [a, b],
-                Stroke::new(1.5, Color32::from_rgb(0x66, 0x99, 0xCC)),
-            );
-            painter.text(
-                a + (b - a) * 0.5 + Vec2::new(0., -8.),
-                egui::Align2::CENTER_BOTTOM,
-                format!("{:.1} mm", last.distance(snap.point) * 1000.),
-                font.clone(),
-                label,
+            // The next segment, dashed 6·4 in fuchsia until it is placed.
+            painter.extend(egui::Shape::dashed_line(
+                &[a, b],
+                Stroke::new(1.6, colors.selection),
+                6.,
+                4.,
+            ));
+            pill(
+                a + (b - a) * 0.5 + Vec2::new(0., -6.),
+                format!("{:.1}", last.distance(snap.point) * 1000.),
+                true,
             );
             if draft.len() >= 2
                 && let Some(angle) = corner_angle(draft[draft.len() - 2], *last, snap.point)
@@ -4429,8 +4612,8 @@ impl Atelier {
                     a + Vec2::new(10., 10.),
                     egui::Align2::LEFT_TOP,
                     format!("{angle:.1}°"),
-                    font.clone(),
-                    Color32::from_gray(0x44),
+                    egui::FontId::monospace(10.),
+                    colors.muted,
                 );
             }
         }
@@ -4452,15 +4635,13 @@ impl Atelier {
             for (k, _) in origins {
                 for (a, b) in [((*k + count - 1) % count, *k), (*k, (*k + 1) % count)] {
                     let (pa, pb) = (at(preview.points[a]), at(preview.points[b]));
-                    painter.text(
-                        pa + (pb - pa) * 0.5 + Vec2::new(0., -8.),
-                        egui::Align2::CENTER_BOTTOM,
+                    pill(
+                        pa + (pb - pa) * 0.5 + Vec2::new(0., -6.),
                         format!(
-                            "{:.1} mm",
+                            "{:.1}",
                             preview.points[a].distance(preview.points[b]) * 1000.
                         ),
-                        font.clone(),
-                        label,
+                        true,
                     );
                 }
             }
@@ -4473,8 +4654,8 @@ impl Atelier {
                     at(preview.points[*first]) + Vec2::new(12., 12.),
                     egui::Align2::LEFT_TOP,
                     format!("{angle:.1}°"),
-                    font.clone(),
-                    Color32::from_gray(0x44),
+                    egui::FontId::monospace(10.),
+                    colors.muted,
                 );
             }
             let now = preview.points[*first];
@@ -4501,7 +4682,7 @@ impl Atelier {
                     board.point_count()
                 ),
                 font.clone(),
-                Color32::from_rgb(0xE0, 0x6A, 0x00),
+                colors.muted,
             );
             if let Some(at) = self.delete_badge_screen(rect) {
                 painter.circle_filled(at, 8., Color32::from_rgb(0xD3, 0x2F, 0x2F));
