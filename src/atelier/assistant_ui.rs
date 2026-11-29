@@ -406,6 +406,7 @@ fn tool_label(name: &str) -> &'static str {
         "command_list" => "Looking up commands",
         "command_run" => "Running a command",
         "draft_garment" => "Drafting a pattern",
+        "garment_spec" => "Building from a description",
         "set_fabric" => "Changing the fabric",
         "set_color" => "Changing the colour",
         "simulate" => "Simulating",

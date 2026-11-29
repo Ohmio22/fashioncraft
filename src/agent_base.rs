@@ -694,6 +694,7 @@ pub const CORE: &[&str] = &[
     "screenshot",
     "camera",
     "draft_garment",
+    "garment_spec",
     "create_piece",
     "piece_edit",
     "sew",

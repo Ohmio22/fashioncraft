@@ -25,6 +25,12 @@ pub const INSIDE_LIMIT_M: f64 = 0.003;
 pub const SETTLED_MAX_SPEED: f64 = 0.05;
 /// …and its points move this fast on average (root mean square), m/s.
 pub const SETTLED_RMS_SPEED: f64 = 0.01;
+/// How far over the bust points a bodice's cloth usually reaches, metres on a 1.68 m body (a
+/// strapless top's edge sits about 7 cm over them).
+pub const BUST_COVER_M: f64 = 0.05;
+/// A bodice's side seam standing this much further off the body than the cloth beside it,
+/// metres on a 1.68 m body, is a fin: the bodice is too wide there.
+pub const FIN_M: f64 = 0.02;
 
 /// The drape and what it lies on.
 pub struct Input<'a> {
@@ -81,18 +87,17 @@ pub fn pattern_checks(template: &GarmentTemplate, body_cm: Option<[f64; 6]>) -> 
             Some((polygon.points[i], polygon.points[(i + 1) % n]))
         };
         let has_armhole = polygon.edges.iter().any(|e| e.contains("armhole"));
+        // A side seam split by a dart ("side-right" and "side-right-2") counts whole.
+        let mut sides: Vec<(&str, f64)> = Vec::new();
         for e in &polygon.edges {
             let Some((a, b)) = ends(e) else { continue };
             let length = crate::authoring::edge_length(polygon, e).unwrap_or(a.distance(b));
-            if has_armhole && e.contains("side") && length < 0.08 * scale {
-                out.push(format!(
-                    "Pattern: the side seam {}.{e} is only {:.1} cm, so the armhole runs almost to \
-                     the waist; a bodice's side seam is usually {:.0}–{:.0} cm",
-                    panel.id,
-                    length * 100.,
-                    15. * scale,
-                    22. * scale
-                ));
+            if e.contains("side") {
+                let key = e.strip_suffix("-2").unwrap_or(e);
+                match sides.iter_mut().find(|(k, _)| *k == key) {
+                    Some((_, total)) => *total += length,
+                    None => sides.push((key, length)),
+                }
             }
             if e.contains("armhole") {
                 let depth = (a.y - b.y).abs();
@@ -109,19 +114,29 @@ pub fn pattern_checks(template: &GarmentTemplate, body_cm: Option<[f64; 6]>) -> 
                 }
             }
         }
-        // The neckline's drop: from the top of the piece to the neckline's lowest point.
-        let top = polygon
-            .points
-            .iter()
-            .map(|p| p.y)
-            .fold(f64::INFINITY, f64::min);
-        let neck_low = polygon
+        for (e, length) in sides {
+            if has_armhole && length < 0.08 * scale {
+                out.push(format!(
+                    "Pattern: the side seam {}.{e} is only {:.1} cm, so the armhole runs almost to \
+                     the waist; a bodice's side seam is usually {:.0}–{:.0} cm",
+                    panel.id,
+                    length * 100.,
+                    15. * scale,
+                    22. * scale
+                ));
+            }
+        }
+        // The neckline's drop: from its highest end (the neck point at the shoulder, or where a
+        // strap leaves it) to its lowest point.
+        let neck: Vec<f64> = polygon
             .edges
             .iter()
             .filter(|e| e.contains("neck"))
             .filter_map(|e| ends(e))
             .flat_map(|(a, b)| [a.y, b.y])
-            .fold(f64::NEG_INFINITY, f64::max);
+            .collect();
+        let top = neck.iter().copied().fold(f64::INFINITY, f64::min);
+        let neck_low = neck.iter().copied().fold(f64::NEG_INFINITY, f64::max);
         if neck_low.is_finite() && neck_low - top > 0.22 * scale {
             out.push(format!(
                 "Pattern: the neckline of {} drops {:.0} cm from the shoulder; a deep V is about \
@@ -243,6 +258,260 @@ fn hot_spots(
             .total_cmp(&a["worst"].as_f64().unwrap_or(0.))
     });
     spots
+}
+
+/// The body's height and its scale (1 for 1.68 m).
+fn body_scale(body: &MeshCollider) -> Option<(f64, f64, f64)> {
+    let (lo, hi) = body
+        .surface
+        .vertices
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), p| {
+            (l.min(p.y), h.max(p.y))
+        });
+    let height = hi - lo;
+    (height > 0.5).then(|| (lo, height, (height / 1.68).clamp(0.5, 1.5)))
+}
+
+/// The triangles of `tris` whose x-span holds `cx`.
+fn spanning(x: &[DVec3], tris: &[[usize; 3]], cx: f64) -> Vec<[usize; 3]> {
+    tris.iter()
+        .copied()
+        .filter(|t| {
+            let (lo, hi) = t
+                .iter()
+                .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), &i| {
+                    (l.min(x[i].x), h.max(x[i].x))
+                });
+            lo <= cx && cx <= hi
+        })
+        .collect()
+}
+
+/// Where the triangles cross the line through (cx, h) along z: a vertex of each and the z.
+fn crossings<'a>(
+    x: &'a [DVec3],
+    tris: &'a [[usize; 3]],
+    cx: f64,
+    h: f64,
+) -> impl Iterator<Item = (usize, f64)> + 'a {
+    tris.iter().filter_map(move |&[a, b, c]| {
+        let (pa, pb, pc) = (x[a], x[b], x[c]);
+        let d = (pb.x - pa.x) * (pc.y - pa.y) - (pc.x - pa.x) * (pb.y - pa.y);
+        if d.abs() < 1e-12 {
+            return None;
+        }
+        let u = ((cx - pa.x) * (pc.y - pa.y) - (pc.x - pa.x) * (h - pa.y)) / d;
+        let v = ((pb.x - pa.x) * (h - pa.y) - (cx - pa.x) * (pb.y - pa.y)) / d;
+        (u >= 0. && v >= 0. && u + v <= 1.)
+            .then_some((a, pa.z + u * (pb.z - pa.z) + v * (pc.z - pa.z)))
+    })
+}
+
+/// The body's bust points and its scale: 9 cm (at 1.68 m) either side of the middle, where the
+/// body is furthest forward between 62 and 80 % of its height. On a smooth chest (the 1.75 m
+/// mannequin's) the most forward point lies at the middle; at the 161 cm avatar's real bust
+/// points, 8.6 cm out, this finds them.
+fn bust_points(body: &MeshCollider) -> Option<([DVec3; 2], f64)> {
+    let (lo, height, s) = body_scale(body)?;
+    let v = &body.surface.vertices;
+    let point = |cx: f64| {
+        let tris = spanning(v, &body.surface.triangles, cx);
+        let mut best: Option<DVec3> = None;
+        let mut h = lo + 0.62 * height;
+        while h < lo + 0.80 * height {
+            if let Some(z) = crossings(v, &tris, cx, h).map(|(_, z)| z).reduce(f64::max)
+                && best.is_none_or(|b| z > b.z)
+            {
+                best = Some(DVec3::new(cx, h, z));
+            }
+            h += 0.005;
+        }
+        best
+    };
+    Some(([point(0.09 * s)?, point(-0.09 * s)?], s))
+}
+
+struct BustCover {
+    cover: f64,
+    toward: &'static str,
+    /// A vertex of the cloth at the top of the column that reached least.
+    vertex: usize,
+    scale: f64,
+}
+
+/// How far over the bust points the cloth reaches: the least of four columns 3 cm (at 1.68 m)
+/// beside them, toward the middle and toward the side, clear of a strap crossing a point and
+/// where a neckline or the edge under the arm leaves the bust bare. Each column climbs in
+/// half-centimetre steps from the point's height while a triangle of cloth lies over it, seen
+/// from the front, within 15 cm in front of the body (the body's own triangles there), over
+/// cracks of up to 1.5 cm: the gap between a top edge and a strap further up ends it. None where no cloth covers the bust (no
+/// bodice); a top edge under the points reads 0.
+fn bust_cover(x: &[DVec3], triangles: &[[usize; 3]], body: &MeshCollider) -> Option<BustCover> {
+    let (points, s) = bust_points(body)?;
+    let v = &body.surface.vertices;
+    let mut worst: Option<BustCover> = None;
+    for p in points {
+        for (dx, toward) in [(-0.03, "middle"), (0.03, "side")] {
+            let cx = p.x + dx * s * p.x.signum();
+            let skin = spanning(v, &body.surface.triangles, cx);
+            let near = spanning(x, triangles, cx);
+            // A vertex of the cloth over (cx, h) just in front of the body there.
+            let cloth = |h: f64| {
+                let z = crossings(v, &skin, cx, h)
+                    .map(|(_, z)| z)
+                    .reduce(f64::max)?;
+                crossings(x, &near, cx, h)
+                    .find(|&(_, zc)| zc > z - 0.01 && zc < z + 0.15)
+                    .map(|(i, _)| i)
+            };
+            let (cover, top) = match cloth(p.y) {
+                Some(mut top) => {
+                    // Over gaps of up to 1.5 cm: a seam crossing the column (a bust dart's) leaves
+                    // a crack of a few millimetres; a strap starts further above an edge.
+                    let mut cover = 0.;
+                    let mut h = p.y;
+                    while let Some((k, i)) = (1..=3).find_map(|k| {
+                        let at = h + 0.005 * f64::from(k);
+                        (at < p.y + 0.15 * s)
+                            .then(|| cloth(at))
+                            .flatten()
+                            .map(|i| (k, i))
+                    }) {
+                        h += 0.005 * f64::from(k);
+                        (top, cover) = (i, h - p.y);
+                    }
+                    (cover, top)
+                }
+                // A top edge under the bust point: cloth just below it, none over it.
+                None => match (1..=16).find_map(|k| cloth(p.y - 0.005 * f64::from(k) * s)) {
+                    Some(i) => (0., i),
+                    None => continue,
+                },
+            };
+            if worst.as_ref().is_none_or(|w| cover < w.cover) {
+                worst = Some(BustCover {
+                    cover,
+                    toward,
+                    vertex: top,
+                    scale: s,
+                });
+            }
+        }
+    }
+    worst
+}
+
+/// Side seams of a bodice (an edge named side… on a piece with an armhole or an underarm edge)
+/// that stand off the body further than the cloth on both sides of them (see [`worst_fin`])
+/// along their top 10 cm (at 1.68 m), where that passes FIN_M.
+fn side_fins(input: &Input, body: &MeshCollider, floor: f64) -> Vec<Value> {
+    let (template, garment, x) = (input.template, input.live.garment, input.live.x);
+    let Some((_, _, s)) = body_scale(body) else {
+        return Vec::new();
+    };
+    let bodice = |panel: &str| {
+        template
+            .panels
+            .iter()
+            .find(|p| p.id == panel)
+            .and_then(|p| p.polygon.as_ref())
+            .is_some_and(|poly| {
+                poly.edges
+                    .iter()
+                    .any(|e| e.contains("armhole") || e.contains("underarm"))
+            })
+    };
+    let mut out = Vec::new();
+    for seam in &template.seams {
+        if template.inactive_seams.contains(&seam.id) {
+            continue;
+        }
+        let refs: Vec<_> = seam.side(false).chain(seam.side(true)).collect();
+        if !refs
+            .iter()
+            .any(|r| r.edge.as_deref().is_some_and(|e| e.starts_with("side")) && bodice(&r.panel))
+        {
+            continue;
+        }
+        let Some(compiled) = garment.seams.iter().find(|c| c.id == seam.id) else {
+            continue;
+        };
+        // Each side's cloth: the pieces of its own references.
+        let cloth = |b: bool| -> Vec<usize> {
+            garment
+                .panels
+                .iter()
+                .filter(|p| seam.side(b).any(|r| r.panel == p.id))
+                .flat_map(|p| p.vertices.clone())
+                .collect()
+        };
+        let (side_a, side_b) = (cloth(false), cloth(true));
+        let beside: Vec<usize> = side_a.iter().chain(&side_b).copied().collect();
+        let points: Vec<DVec3> = compiled
+            .pairs
+            .iter()
+            .map(|pair| pair[0].iter().map(|(v, w)| x[*v] * *w).sum())
+            .collect();
+        let Some(top) = points.iter().map(|p| p.y).reduce(f64::max) else {
+            continue;
+        };
+        let top_part: Vec<DVec3> = points
+            .iter()
+            .copied()
+            .filter(|p| p.y > top - 0.10 * s)
+            .collect();
+        let at = |v: &[usize]| -> Vec<DVec3> { v.iter().map(|&i| x[i]).collect() };
+        if let Some((fin, p)) = worst_fin(&top_part, [&at(&side_a), &at(&side_b)], body, s)
+            && fin > FIN_M * s
+        {
+            let at = beside
+                .iter()
+                .copied()
+                .min_by(|&a, &b| {
+                    x[a].distance_squared(p)
+                        .total_cmp(&x[b].distance_squared(p))
+                })
+                .map_or(json!({}), |v| place(input, v, floor));
+            out.push(json!({"seam": seam.id, "cm": cm(fin), "where": at}));
+        }
+    }
+    out
+}
+
+/// How far each seam point stands off the body further than the cloth on both sides of it:
+/// its distance from the body less the larger of the mean distances of each side's cloth 3–6 cm
+/// beside it at its height (at 1.68 m). A fin is a ridge with cloth lying close on both sides;
+/// where only one side bellies out (a loose back under the arm) the seam just edges a fold.
+/// The largest over `points`, and that point.
+fn worst_fin(
+    points: &[DVec3],
+    sides: [&[DVec3]; 2],
+    body: &MeshCollider,
+    s: f64,
+) -> Option<(f64, DVec3)> {
+    let mut worst: Option<(f64, DVec3)> = None;
+    for p in points {
+        let mean = |cloth: &[DVec3]| {
+            let near: Vec<f64> = cloth
+                .iter()
+                .filter(|c| {
+                    let r = DVec2::new(c.x - p.x, c.z - p.z).length();
+                    (c.y - p.y).abs() < 0.015 && r > 0.03 * s && r < 0.06 * s
+                })
+                .map(|c| body.signed_distance(*c))
+                .collect();
+            (!near.is_empty()).then(|| near.iter().sum::<f64>() / near.len() as f64)
+        };
+        let (Some(a), Some(b)) = (mean(sides[0]), mean(sides[1])) else {
+            continue;
+        };
+        let fin = body.signed_distance(*p) - a.max(b);
+        if worst.is_none_or(|(w, _)| fin > w) {
+            worst = Some((fin, *p));
+        }
+    }
+    worst
 }
 
 /// Every signal, and the problems they show, most serious first.
@@ -396,6 +665,43 @@ pub fn check(input: &Input) -> Value {
         }
     }
 
+    // What a bodice covers and how close its side seams lie, from the drape and the body.
+    let (mut cover_report, mut fins) = (None, Vec::new());
+    if let Some(body) = input.body.filter(|b| !b.surface.vertices.is_empty())
+        && input.live.simulated
+    {
+        let triangles: Vec<[usize; 3]> =
+            garment.mesh.triangles.iter().map(|t| t.vertices).collect();
+        if let Some(cover) = bust_cover(x, &triangles, body) {
+            let at = place(input, cover.vertex, floor);
+            if cover.cover < BUST_COVER_M * cover.scale {
+                problems.push(format!(
+                    "The bust shows: the cloth reaches only {:.0} cm over the bust point, toward \
+                     the {}, at {}; a bodice usually covers 5 cm or more over it. Raise the top \
+                     edge or the straps' roots there, unless it is meant",
+                    cover.cover * 100.,
+                    cover.toward,
+                    where_text(&at)
+                ));
+            }
+            cover_report = Some(json!({
+                "cm_over_bust_point": cm(cover.cover),
+                "toward": cover.toward,
+                "where": at,
+            }));
+        }
+        fins = side_fins(input, body, floor);
+        for f in &fins {
+            problems.push(format!(
+                "Fin: the side seam {} stands {} cm further off the body than the cloth beside \
+                 it, at {}: the bodice is too wide there, or its side seam starts below the bust",
+                f["seam"].as_str().unwrap_or("?"),
+                f["cm"],
+                where_text(&f["where"])
+            ));
+        }
+    }
+
     // Settling: how fast the cloth still moves.
     let n = input.v.len().min(x.len());
     let (mut sum, mut max, mut kinetic) = (0., 0f64, 0.);
@@ -448,6 +754,8 @@ pub fn check(input: &Input) -> Value {
         "pressure_limit_kpa": PRESSURE_LIMIT_PA / 1000.,
         "pressure_measured": input.pressure.is_some(),
         "inside_body": inside,
+        "bust_cover": cover_report,
+        "side_fins": fins,
         "settling": {
             "settled": settled,
             "rms_speed_cm_s": (rms * 1000.).round() / 10.,
@@ -632,6 +940,86 @@ mod tests {
         assert_eq!(report["settling"]["settled"], json!(false));
         let spot = &report["strain_over_limit"][0]["where"];
         assert!(spot["piece"].is_string() && spot["near"]["segment"].is_string());
+    }
+
+    fn mannequin() -> MeshCollider {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/makehuman/mannequin.obj");
+        let surface = crate::avatar::SurfaceMesh::load_obj(&path).unwrap();
+        MeshCollider::new(std::sync::Arc::new(surface), 1e5).unwrap()
+    }
+
+    /// The body's front (largest z) at (x, y).
+    fn front(body: &MeshCollider, x: f64, y: f64) -> f64 {
+        let v = &body.surface.vertices;
+        let tris = spanning(v, &body.surface.triangles, x);
+        crossings(v, &tris, x, y)
+            .map(|(_, z)| z)
+            .fold(f64::NEG_INFINITY, f64::max)
+    }
+
+    #[test]
+    fn the_bust_shows_over_a_low_top_edge() {
+        let body = mannequin();
+        let ([l, r], s) = bust_points(&body).unwrap();
+        // The mannequin's bust points: on either side, at about 70 % of its 1.75 m.
+        assert!(
+            l.x > 0.05 && r.x < -0.05 && (l.y - r.y).abs() < 0.03,
+            "{l} {r}"
+        );
+        assert!((1.15..1.35).contains(&l.y), "{l}");
+        // A sheet of cloth just in front of the bust, from 15 cm under its points up to `top`
+        // over them, in 1 cm squares.
+        let sheet = |top: f64| {
+            let (mut x, mut triangles) = (Vec::new(), Vec::new());
+            let (nx, ny) = (41, ((top + 0.15) / 0.01).round() as usize + 1);
+            for j in 0..ny {
+                for i in 0..nx {
+                    x.push(DVec3::new(
+                        -0.2 + 0.01 * i as f64,
+                        l.y - 0.15 + 0.01 * j as f64,
+                        l.z + 0.01,
+                    ));
+                    if i + 1 < nx && j + 1 < ny {
+                        let k = j * nx + i;
+                        triangles.push([k, k + 1, k + nx + 1]);
+                        triangles.push([k, k + nx + 1, k + nx]);
+                    }
+                }
+            }
+            (x, triangles)
+        };
+        let (x, t) = sheet(0.02);
+        let low = bust_cover(&x, &t, &body).unwrap();
+        assert!(low.cover < BUST_COVER_M * s, "{}", low.cover);
+        let (x, t) = sheet(0.10);
+        let high = bust_cover(&x, &t, &body).unwrap();
+        assert!(high.cover >= BUST_COVER_M * s, "{}", high.cover);
+        // Cloth only at the waist (a skirt) does not cover the bust: no bodice to judge.
+        let (mut x, t) = sheet(0.);
+        for p in &mut x {
+            p.y -= 0.3;
+        }
+        assert!(bust_cover(&x, &t, &body).is_none());
+    }
+
+    #[test]
+    fn a_seam_standing_off_the_body_is_a_fin() {
+        let body = mannequin();
+        let s = body_scale(&body).unwrap().2;
+        let y = 1.15;
+        // Cloth 4.5 cm either side of a seam at the front's middle, `off` off the body.
+        let cloth = |x: f64, off: f64| [DVec3::new(x, y, front(&body, x, y) + off)];
+        let seam = |off: f64| [DVec3::new(0., y, front(&body, 0., y) + off)];
+        let (left, right) = (cloth(-0.045, 0.005), cloth(0.045, 0.005));
+        let (fin, _) = worst_fin(&seam(0.04), [&left, &right], &body, s).unwrap();
+        assert!(fin > FIN_M * s, "{fin}");
+        let (flat, _) = worst_fin(&seam(0.008), [&left, &right], &body, s).unwrap();
+        assert!(flat < FIN_M * s, "{flat}");
+        // One side bellying out as far as the seam: the seam edges a fold, no fin.
+        let loose = cloth(0.045, 0.035);
+        let (fold, _) = worst_fin(&seam(0.04), [&left, &loose], &body, s).unwrap();
+        assert!(fold < FIN_M * s, "{fold}");
     }
 
     #[test]

@@ -1,0 +1,28 @@
+{
+  "about": "Garment specs the compiler is measured on (src/bin/spec-bench.rs): common dresses, tops and skirts, each built on the 1.75 m mannequin and simulated headless.",
+  "specs": [
+    {"id": "dress-default", "spec": {}},
+    {"id": "sheath-square-midi", "spec": {"silhouette": "fitted", "length": "midi", "neckline": "square", "straps": "wide_straps"}},
+    {"id": "slip-v-midi", "spec": {"length": "midi", "neckline": "v", "straps": "spaghetti", "bodice": "plain", "fabric": "satin", "color_rgb": [222, 196, 170]}},
+    {"id": "cowl-slip-knee", "spec": {"neckline": "cowl", "straps": "spaghetti", "bodice": "plain", "fabric": "silk", "color_rgb": [40, 60, 110]}},
+    {"id": "strapless-sweetheart-flare", "spec": {"silhouette": "fit_and_flare", "neckline": "sweetheart", "straps": "strapless"}},
+    {"id": "halter-v-ankle", "spec": {"length": "ankle", "neckline": "v", "straps": "halter"}},
+    {"id": "boat-shift", "spec": {"silhouette": "shift", "neckline": "boat", "fabric": "linen"}},
+    {"id": "short-sleeve-a-line", "spec": {"straps": "short_sleeves"}},
+    {"id": "long-sleeve-flare-ankle", "spec": {"silhouette": "fit_and_flare", "length": "ankle", "neckline": "v", "straps": "long_sleeves", "fabric": "wool"}},
+    {"id": "tiered-sundress", "spec": {"length": "midi", "neckline": "square", "straps": "spaghetti", "skirt": "tiers", "tiers": 3}},
+    {"id": "ruffle-hem-scoop", "spec": {"neckline": "scoop", "straps": "wide_straps", "skirt": "ruffle_hem"}},
+    {"id": "high-low-v", "spec": {"length": "ankle", "neckline": "v", "skirt": "high_low"}},
+    {"id": "dirndl-sweetheart", "spec": {"length": "midi", "neckline": "sweetheart", "straps": "wide_straps", "skirt": "gathered"}},
+    {"id": "wrap-dress", "spec": {"neckline": "v", "straps": "short_sleeves", "bodice": "crossed"}},
+    {"id": "side-slit-gown", "spec": {"silhouette": "fitted", "length": "floor", "neckline": "straight", "straps": "spaghetti", "slit": {"position": "left", "height_cm": 60}, "fabric": "silk"}},
+    {"id": "red-gown", "spec": {"length": "floor", "neckline": "cowl", "straps": "spaghetti", "bodice": "ruched", "ruching": 1.5, "slit": {"position": "front_left", "height_cm": 70}, "closure": "back_zip", "fabric": "satin", "color_rgb": [168, 18, 30]}},
+    {"id": "top-cami", "spec": {"kind": "top", "length": "hip", "neckline": "v", "straps": "spaghetti", "fabric": "silk"}},
+    {"id": "top-crop-ruched-bandeau", "spec": {"kind": "top", "length": "crop", "neckline": "straight", "straps": "strapless", "bodice": "ruched", "fabric": "stretch"}},
+    {"id": "top-tee", "spec": {"kind": "top", "silhouette": "shift", "straps": "short_sleeves", "fabric": "jersey"}},
+    {"id": "skirt-pencil-back-slit", "spec": {"kind": "skirt", "silhouette": "fitted", "slit": {"position": "back", "height_cm": 20}}},
+    {"id": "skirt-a-line-midi", "spec": {"kind": "skirt", "length": "midi", "fabric": "denim"}},
+    {"id": "skirt-tiered-ankle", "spec": {"kind": "skirt", "length": "ankle", "skirt": "tiers", "tiers": 3}},
+    {"id": "skirt-gathered-mini", "spec": {"kind": "skirt", "length": "mini", "skirt": "gathered"}}
+  ]
+}

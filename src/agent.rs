@@ -315,6 +315,25 @@ pub fn tools() -> Vec<Tool> {
             true,
         ),
         tool(
+            "garment_spec",
+            "Build a whole garment from a description: the way to make one from a photo or a \
+             request. Fill in what you can see or were told (kind, silhouette, length, neckline, \
+             straps or sleeves, bodice, skirt, slit, closure, fabric, colour) and leave out the \
+             rest. FashionCraft drafts every piece from the avatar's measurements with real \
+             pattern-making (darts, a cowl cut on the bias, straps, ruching, tiers, a slit left \
+             open in a seam), sews and places them, simulates until the cloth settles and \
+             answers with what it built and the check. Then correct only what still differs, \
+             two or three changes at most. mode replace removes every piece first (only when \
+             the person wants this instead of the current garment; save_project first if that \
+             one matters); add (the default when there are pieces) wears it over them.",
+            {
+                let mut p = crate::garment_spec::schema_properties();
+                p["mode"] = json!({"type": "string", "enum": ["add", "replace"]});
+                object(p, &[])
+            },
+            true,
+        ),
+        tool(
             "create_piece",
             "Add a new piece from a rectangle or an outline of points (x right, y down, cm). It \
              appears beside the garment; then place_piece and sew it. Segments are named \
