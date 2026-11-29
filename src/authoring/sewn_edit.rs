@@ -185,6 +185,52 @@ pub(super) fn match_split_length(
         .map(|(_, halves)| halves)
 }
 
+/// The single cubic that two consecutive cubics are the de Casteljau halves of, with the
+/// parameter of their joint, when they are within `tolerance` metres of that.
+///
+/// It is rebuilt from the first half and the second half's start handle, so a second half
+/// whose end handle was nudged to keep a sewn length (see [`match_flat_length`]) still rejoins.
+pub(super) fn rejoin(
+    left: [DVec2; 4],
+    right: [DVec2; 4],
+    tolerance: f64,
+) -> Option<([DVec2; 4], f64)> {
+    let [p0, a, b, m] = left;
+    let [_, c, _, p3] = right;
+    let span = c - b;
+    if span.length_squared() < 1e-24 {
+        return None;
+    }
+    // The joint divides B–C at the parameter.
+    let t = (m - b).dot(span) / span.length_squared();
+    if !(1e-3..=1. - 1e-3).contains(&t) {
+        return None;
+    }
+    let p12 = (b - a * (1. - t)) / t;
+    let p23 = (c - p12 * (1. - t)) / t;
+    let joined = [p0, p0 + (a - p0) / t, (p23 - p3 * t) / (1. - t), p3];
+    if joined.iter().any(|p| !p.is_finite()) {
+        return None;
+    }
+    let (l, r) = super::split_cubic(joined, t);
+    let traced = (0..=16).all(|i| {
+        let u = i as f64 / 16.;
+        curves::cubic(r, u).distance(curves::cubic(right, u)) <= tolerance
+    });
+    let close = l
+        .iter()
+        .zip(&left)
+        .all(|(x, y)| x.distance(*y) <= tolerance)
+        && r[1].distance(c) <= tolerance
+        && traced;
+    close.then_some((joined, t))
+}
+
+/// A straight boundary as the cubic tracing it.
+pub(super) fn line_cubic(a: DVec2, b: DVec2) -> [DVec2; 4] {
+    [a, a.lerp(b, 1. / 3.), a.lerp(b, 2. / 3.), b]
+}
+
 /// Length points of measure that add up boundary `edge` of `panel` add up its new second half
 /// `name` too.
 pub(super) fn split_measurements(t: &mut GarmentTemplate, panel: &str, edge: &str, name: &str) {
@@ -207,6 +253,46 @@ pub(super) fn split_measurements(t: &mut GarmentTemplate, panel: &str, edge: &st
             *segments = out;
         }
     }
+}
+
+/// Points of measure after `outgoing` joins `incoming`: a length adding up both adds the joined
+/// boundary once. One that measures only one of the two, or from the removed point, cannot be
+/// kept and is refused.
+pub(super) fn join_measurements(
+    t: &mut GarmentTemplate,
+    panel: &str,
+    incoming: &str,
+    outgoing: &str,
+) -> Result<(), String> {
+    let Some(grading) = t.grading.as_mut() else {
+        return Ok(());
+    };
+    for m in &mut grading.measurements {
+        match &mut m.kind {
+            MeasureKind::Distance { panel: p, from, to } => {
+                if p == panel && (from == outgoing || to == outgoing) {
+                    return Err(format!(
+                        "Point of measure {} starts or ends at this point; change it first",
+                        m.name
+                    ));
+                }
+            }
+            MeasureKind::Length { segments } => {
+                let has = |e: &str| segments.iter().any(|s| s.panel == panel && s.edge == e);
+                match (has(incoming), has(outgoing)) {
+                    (true, true) => segments.retain(|s| !(s.panel == panel && s.edge == outgoing)),
+                    (false, false) => {}
+                    _ => {
+                        return Err(format!(
+                            "Point of measure {} adds up only one of this point's boundaries; change it first",
+                            m.name
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -243,5 +329,28 @@ mod tests {
     #[test]
     fn a_handle_nudge_gives_an_exact_flattened_length() {
         assert_eq!(nudged_halves().len(), 39);
+    }
+
+    #[test]
+    fn a_split_cubic_rejoins_into_the_original() {
+        let (l, r) = super::super::split_cubic(CUBIC, 0.37);
+        let (joined, t) = rejoin(l, r, 1e-12).unwrap();
+        assert!((t - 0.37).abs() < 1e-12);
+        for (a, b) in joined.iter().zip(&CUBIC) {
+            assert!(a.distance(*b) < 1e-12);
+        }
+        let bent = [r[0], r[1] + DVec2::new(0., 0.01), r[2], r[3]];
+        assert!(rejoin(l, bent, 1e-6).is_none());
+    }
+
+    #[test]
+    fn nudged_halves_rejoin_near_the_original() {
+        for (t, l, r) in nudged_halves() {
+            let (joined, at) = rejoin(l, r, curves::FLATNESS_M).unwrap();
+            assert!((at - t).abs() < 1e-9, "{t}");
+            for (a, b) in joined.iter().zip(&CUBIC) {
+                assert!(a.distance(*b) < 4. * MAX_NUDGE_M, "{t}");
+            }
+        }
     }
 }

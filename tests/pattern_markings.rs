@@ -384,7 +384,7 @@ fn mirroring_reflects_a_notch_position() {
 #[test]
 fn operations_that_cannot_carry_markings_refuse_them() {
     let marked = with_allowance(&rectangle(), &["edge_1"], 0.01);
-    // Removing a point merges two boundaries; a marking on either is ambiguous.
+    // Removing a point merges two boundaries; different allowances on them are ambiguous.
     let err = authoring::apply(
         &marked,
         Command::RemovePoint {
@@ -394,7 +394,7 @@ fn operations_that_cannot_carry_markings_refuse_them() {
     )
     .err()
     .expect("expected an error");
-    assert!(err.contains("clear them first"), "{err}");
+    assert!(err.contains("different seam allowances"), "{err}");
 
     // A boolean cannot preserve per-boundary markings either.
     let mut two = authoring::apply(

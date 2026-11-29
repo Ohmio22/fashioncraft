@@ -215,7 +215,10 @@ pub enum Command {
         right_t: f64,
         apex: DVec2,
     },
-    /// Remove one contour point and rejoin its two neighbouring boundaries.
+    /// Remove one contour point and rejoin its two neighbouring boundaries. On sewn,
+    /// notched or targeted boundaries the point must lie on the straight line or the
+    /// single cubic the two boundaries continue, so the joined boundary keeps their
+    /// length; seams, notches, targets and grade rules then move onto it.
     RemovePoint {
         panel: String,
         point: usize,
@@ -2243,6 +2246,13 @@ pub fn suggested_curve_ratio(
         .ok_or("This panel has no editable contour")?;
     crate::garment::curvefit::suggest_ratio(polygon, |e| kept.iter().any(|k| k == e), tolerance_m)
 }
+
+/// Farthest a point may lie off the line through its neighbours for removing it to keep the
+/// boundary straight and its sewn length, metres.
+const STRAIGHT_JOIN_M: f64 = 1e-6;
+/// Farthest two curves may be from the halves of one cubic for removing the point between them
+/// to keep the curve, metres: the flattening tolerance.
+const CURVE_JOIN_M: f64 = curves::FLATNESS_M;
 
 /// Where a notch rule goes when its notch moved: the notch on `old_edge` at the rule's place
 /// (within the grading's match tolerance), as recorded `(old at, new edge, new at)`.
@@ -4597,73 +4607,203 @@ pub fn apply(source: &GarmentTemplate, command: Command) -> Result<Edit, String>
             selected = Some(panel);
         }
         Command::RemovePoint { panel, point } => {
-            let (removed, incoming, outgoing) = {
-                let p = template
-                    .panels
-                    .iter()
-                    .find(|p| p.id == panel)
-                    .ok_or("Panel not found")?;
-                let polygon = p
-                    .polygon
-                    .as_ref()
-                    .ok_or("This panel has no editable contour")?;
-                let count = polygon.points.len();
-                if count <= 3 {
-                    return Err("A contour needs at least three points".into());
-                }
-                if point >= count {
-                    return Err("Point index out of range".into());
-                }
-                let previous = (point + count - 1) % count;
-                (
-                    polygon.points[point],
-                    polygon.edges[previous].clone(),
-                    polygon.edges[point].clone(),
-                )
-            };
-            for name in [&incoming, &outgoing] {
-                if seam_uses(&template, &panel, name) {
-                    return Err("A seam uses this point's boundaries; delete the seam first".into());
-                }
+            let before = template
+                .panels
+                .iter()
+                .find(|p| p.id == panel)
+                .ok_or("Panel not found")?
+                .polygon
+                .clone()
+                .ok_or("This panel has no editable contour")?;
+            let count = before.points.len();
+            if count <= 3 {
+                return Err("A contour needs at least three points".into());
             }
+            if point >= count {
+                return Err("Point index out of range".into());
+            }
+            let previous = (point + count - 1) % count;
+            let next = (point + 1) % count;
+            let removed = before.points[point];
+            let incoming = before.edges[previous].clone();
+            let outgoing = before.edges[point].clone();
+            let (a, b) = (before.points[previous], before.points[next]);
+            let (curve_in, curve_out) = (
+                before.curves.get(&incoming).copied(),
+                before.curves.get(&outgoing).copied(),
+            );
+            let (len_in, len_out) = (
+                edge_length(&before, &incoming)?,
+                edge_length(&before, &outgoing)?,
+            );
+            let sewn =
+                seam_uses(&template, &panel, &incoming) || seam_uses(&template, &panel, &outgoing);
+            let marked = |map: &dyn Fn(&str) -> bool| map(&incoming) || map(&outgoing);
+            let has_notches = marked(&|e| before.notches.contains_key(e));
+            let has_targets = marked(&|e| before.target_lengths.contains_key(e));
+            // The joined boundary when it traces both old ones: `Some(None)` a straight line,
+            // `Some(Some((controls, t)))` one cubic through the removed point at parameter t.
+            let joined: Option<Option<([DVec2; 2], f64)>> = if curve_in.is_none()
+                && curve_out.is_none()
+            {
+                let d = b - a;
+                let along = (removed - a).dot(d);
+                let off = (removed - a).perp_dot(d).abs() / d.length().max(1e-300);
+                (along > 0. && along < d.length_squared() && off <= STRAIGHT_JOIN_M).then_some(None)
+            } else {
+                let left = curve_in.map_or_else(
+                    || sewn_edit::line_cubic(a, removed),
+                    |[c, d]| [a, c, d, removed],
+                );
+                let right = curve_out.map_or_else(
+                    || sewn_edit::line_cubic(removed, b),
+                    |[c, d]| [removed, c, d, b],
+                );
+                match sewn_edit::rejoin(left, right, CURVE_JOIN_M) {
+                    Some((cubic, t)) => {
+                        // Keep the sampled length of the two boundaries exactly.
+                        let fixed = [2, 1]
+                            .into_iter()
+                            .filter_map(|h| {
+                                sewn_edit::match_flat_length(cubic, h, len_in + len_out)
+                            })
+                            .min_by(|x, y| {
+                                let moved = |c: &[DVec2; 4]| {
+                                    c[1].distance(cubic[1]) + c[2].distance(cubic[2])
+                                };
+                                moved(x).total_cmp(&moved(y))
+                            });
+                        match fixed {
+                            Some(fixed) => Some(Some(([fixed[1], fixed[2]], t))),
+                            None if sewn || has_notches || has_targets => {
+                                return Err(
+                                        "The joined curve would not keep this point's boundary lengths exactly; delete the seam, notches or target first"
+                                            .into(),
+                                    );
+                            }
+                            None => Some(Some(([cubic[1], cubic[2]], t))),
+                        }
+                    }
+                    None => None,
+                }
+            };
+            if joined.is_none() && (sewn || has_notches || has_targets) {
+                return Err(
+                    "This point's boundaries do not continue one straight line or one curve, so removing it would change their sewn length, notches or target; delete those first"
+                        .into(),
+                );
+            }
+            if joined.is_none() && (curve_in.is_some() || curve_out.is_some()) {
+                return Err("Remove the Bézier handles before deleting this point".into());
+            }
+            if before.seam_allowances.get(&incoming) != before.seam_allowances.get(&outgoing) {
+                return Err(
+                    "This point's boundaries have different seam allowances; make them equal first"
+                        .into(),
+                );
+            }
+            let joined_target = match (
+                before.target_lengths.get(&incoming),
+                before.target_lengths.get(&outgoing),
+            ) {
+                (Some(x), Some(y)) => Some(x + y),
+                (None, None) => None,
+                _ => {
+                    return Err(
+                        "Only one of this point's boundaries has a target length; set or clear both first"
+                            .into(),
+                    );
+                }
+            };
+            let whole = len_in + len_out;
+            let f = len_in / whole;
+            let mut moved_notches = vec![];
             let p = template
                 .panels
                 .iter_mut()
                 .find(|p| p.id == panel)
                 .ok_or("Panel not found")?;
-            if p.polygon.as_ref().is_some_and(|polygon| {
-                polygon.target_lengths.contains_key(&incoming)
-                    || polygon.target_lengths.contains_key(&outgoing)
-            }) {
-                return Err(
-                    "A target length uses this point's boundaries; clear the target first".into(),
-                );
-            }
-            if p.polygon.as_ref().is_some_and(|polygon| {
-                [&incoming, &outgoing].iter().any(|name| {
-                    polygon.seam_allowances.contains_key(*name)
-                        || polygon.notches.contains_key(*name)
-                })
-            }) {
-                return Err(
-                    "Seam allowances or notches use this point's boundaries; clear them first"
-                        .into(),
-                );
-            }
             {
-                let polygon = p.polygon.as_mut().unwrap();
-                if polygon.curves.contains_key(&incoming) || polygon.curves.contains_key(&outgoing)
-                {
-                    return Err("Remove the Bézier handles before deleting this point".into());
-                }
+                let polygon = p.polygon.as_mut().expect("cloned above");
                 polygon.points.remove(point);
                 // The outgoing name disappears with its point; the incoming name
                 // becomes the rejoined boundary.
                 polygon.edges.remove(point);
+                polygon.curves.remove(&outgoing);
+                match joined {
+                    Some(Some((controls, _))) => {
+                        polygon.curves.insert(incoming.clone(), controls);
+                    }
+                    _ => {
+                        polygon.curves.remove(&incoming);
+                    }
+                }
+                polygon.seam_allowances.remove(&outgoing);
+                polygon.target_lengths.remove(&outgoing);
+                if let Some(target) = joined_target {
+                    polygon.target_lengths.insert(incoming.clone(), target);
+                }
+                // Notches keep their distance along the material.
+                let mut list = vec![];
+                for (edge, share, offset) in [(&incoming, f, 0.), (&outgoing, 1. - f, f)] {
+                    for mut notch in polygon.notches.remove(edge).unwrap_or_default() {
+                        let old = notch.at;
+                        notch.at = offset + notch.at * share;
+                        moved_notches.push((edge.clone(), old, notch.at));
+                        list.push(notch);
+                    }
+                }
+                if !list.is_empty() {
+                    polygon.notches.insert(incoming.clone(), list);
+                }
             }
             // A pin on the removed vertex cannot survive that vertex.
             p.pin_points.retain(|pin| pin.distance(removed) >= 1e-9);
             normalize(p);
+            if p.cutting.fold_edge.as_deref() == Some(outgoing.as_str()) {
+                p.cutting.fold_edge = Some(incoming.clone());
+            }
+            if sewn {
+                for (edge, range) in [(&incoming, [0., f]), (&outgoing, [f, 1.])] {
+                    let done = rewrite::remap_boundary(
+                        &mut template.seams,
+                        &panel,
+                        edge,
+                        &[Piece::to([0., 1.], &incoming, range)],
+                        &|r| sewn_edit::ref_length(source, r),
+                        &sewn_edit::part_id,
+                    )?;
+                    sewn_edit::carry_seam_data(&mut template, &done)?;
+                }
+            }
+            if let Some(grading) = template.grading.as_mut() {
+                apply_grading::rules_after_join(
+                    grading,
+                    &panel,
+                    &before,
+                    &incoming,
+                    &outgoing,
+                    joined.flatten().map(|(_, t)| t),
+                )?;
+                apply_grading::remap_notch_rules(grading, &panel, |e, at| {
+                    moved_notches
+                        .iter()
+                        .find(|(edge, old, _)| {
+                            edge == e && (old - at).abs() <= crate::garment::grading::NOTCH_MATCH
+                        })
+                        .map(|(_, _, new)| (incoming.clone(), *new))
+                        .or_else(|| {
+                            if e == incoming {
+                                Some((incoming.clone(), at * f))
+                            } else if e == outgoing {
+                                Some((incoming.clone(), f + at * (1. - f)))
+                            } else {
+                                None
+                            }
+                        })
+                });
+            }
+            sewn_edit::join_measurements(&mut template, &panel, &incoming, &outgoing)?;
             selected = Some(panel);
         }
         Command::CurvePoint {
