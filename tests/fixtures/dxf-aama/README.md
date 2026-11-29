@@ -19,6 +19,11 @@ None of these files comes from Marvelous Designer or CLO.
   - a T notch (layer 80), a check notch (82) and a slit (4);
   - a quality validation curve (84);
   - a cuff with an internal cutout (11).
+- `handmade-layer15-aama.dxf`: written by hand (2026-11-28) the same way, laid out with a small
+  script that only prints group pairs. An AAMA file in millimetres whose piece texts all sit on
+  the annotation layer 15: `Piece Name: Manga`, `Quantity: 1,1`, `Category: Forro` and a free
+  note. It also holds a mirror (fold) line along its left boundary and a drill hole. The
+  reader must name the piece from layer 15 and keep only the free note as an annotation.
 - `sample-tshirt-aama.dxf`, `sample-tshirt-astm.dxf`: the sample garment of
   `tests/dxf_aama.rs`, as FashionCraft writes it. It is a T-shirt front and back with a scooped
   neckline, shaped sides, allowances and slit/V notches, plus a bias-cut pocket. The test fails

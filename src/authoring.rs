@@ -377,6 +377,13 @@ pub enum Command {
         panel: String,
         degrees: f64,
     },
+    /// Replace `panel`'s cutting data (how many as drawn and mirrored, the fold boundary, the
+    /// cutting category and notes). Draft data only: rest geometry, the mesh and the drape stay.
+    /// One undo step.
+    SetPanelCutting {
+        panel: String,
+        cutting: crate::garment::template::CutInfo,
+    },
     /// Move `panel`'s fabric texture to sit `offset` (material metres) across it; zero puts it
     /// back. Looks only. One undo step.
     SetTextureOffset {
@@ -774,6 +781,7 @@ impl Command {
             Self::SetTextureOffset { .. } => "Edit texture",
             Self::SetUvLayout { name, .. } => name,
             Self::SetPanelGrain { .. } => "Grain",
+            Self::SetPanelCutting { .. } => "Cutting data",
             Self::SetMeshQuads { quads: true, .. } => "Convert to quads",
             Self::SetMeshQuads { quads: false, .. } => "Convert to triangles",
             Self::SetMeshRefinement { .. } => "Subdivide mesh",
@@ -1812,6 +1820,8 @@ pub fn same_physics(a: &GarmentTemplate, b: &GarmentTemplate) -> bool {
         for p in &mut t.panels {
             p.layout_2d = None;
             p.layout_rotation_degrees = 0.;
+            // Cutting-room data (quantities, fold, category, notes) is never simulated.
+            p.cutting = Default::default();
             // A required boundary length is a 2D specification, not rest
             // geometry: storing or clearing it must not invalidate the drape.
             if let Some(polygon) = p.polygon.as_mut() {
@@ -1827,17 +1837,20 @@ pub fn same_physics(a: &GarmentTemplate, b: &GarmentTemplate) -> bool {
     without_layout(a) == without_layout(b)
 }
 /// A strict nonphysical draft change, distinct from other board edits: fabric
-/// optics, graphics, trims, seams' breaking strengths and per-boundary seam
-/// allowances/notches. Installing one must not stop playback, bump the worker generation or
+/// optics, graphics, trims, seams' breaking strengths, per-boundary seam
+/// allowances/notches and pieces' cutting data. Installing one must not stop playback, bump the worker generation or
 /// discard the drape.
 pub fn only_appearance_changed(a: &GarmentTemplate, b: &GarmentTemplate) -> bool {
     let markings = |t: &GarmentTemplate| {
         t.panels
             .iter()
             .map(|p| {
-                p.polygon
-                    .as_ref()
-                    .map(|polygon| (polygon.seam_allowances.clone(), polygon.notches.clone()))
+                (
+                    p.polygon
+                        .as_ref()
+                        .map(|polygon| (polygon.seam_allowances.clone(), polygon.notches.clone())),
+                    p.cutting.clone(),
+                )
             })
             .collect::<Vec<_>>()
     };
@@ -1868,6 +1881,7 @@ pub fn only_appearance_changed(a: &GarmentTemplate, b: &GarmentTemplate) -> bool
         t.uv_layout.clear();
         t.seam_strengths.clear();
         for p in &mut t.panels {
+            p.cutting = Default::default();
             if let Some(polygon) = p.polygon.as_mut() {
                 polygon.seam_allowances.clear();
                 polygon.notches.clear();
@@ -2532,6 +2546,7 @@ pub fn apply(source: &GarmentTemplate, command: Command) -> Result<Edit, String>
                 },
                 pins: vec![],
                 pin_points: vec![],
+                cutting: Default::default(),
                 layout_2d: Some(lo),
                 layout_rotation_degrees: 0.,
             };
@@ -3962,6 +3977,7 @@ pub fn apply(source: &GarmentTemplate, command: Command) -> Result<Edit, String>
                 },
                 pins: vec![],
                 pin_points: vec![],
+                cutting: Default::default(),
                 layout_2d: Some(lo),
                 layout_rotation_degrees: 0.,
             });
@@ -5082,6 +5098,16 @@ pub fn apply(source: &GarmentTemplate, command: Command) -> Result<Edit, String>
             {
                 meshing.axis_degrees = degrees;
             }
+            selected = Some(panel);
+        }
+        Command::SetPanelCutting { panel, cutting } => {
+            let index = panel_index(&template, &panel)?;
+            cutting.validate()?;
+            let p = &mut template.panels[index];
+            if p.cutting == cutting {
+                return Err("The cutting data is there already".into());
+            }
+            p.cutting = cutting;
             selected = Some(panel);
         }
         Command::SetTextureOffset { panel, offset } => {

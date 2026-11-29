@@ -256,6 +256,9 @@ fn tr(language: PrintLanguage, en: &'static str) -> &'static str {
         "Across" => "A lo ancho",
         "Down" => "A lo alto",
         "Made with FashionCraft" => "Hecho con FashionCraft",
+        "Cut" => "Cortar",
+        "mirrored" => "en espejo",
+        "on the fold" => "al doblez",
         _ => en,
     }
 }
@@ -282,6 +285,27 @@ enum Mark {
     },
 }
 
+/// What the cutting list says of a piece, after its name: how many as drawn and mirrored,
+/// the fold boundary and the category. Empty for a piece cut once as drawn with no more data,
+/// so such prints are as before.
+fn cutting_label(panel: &crate::garment::template::Panel, language: PrintLanguage) -> String {
+    let c = &panel.cutting;
+    if c.right == 1 && c.left == 0 && c.fold_edge.is_none() && c.category.is_empty() {
+        return String::new();
+    }
+    let mut text = format!(" · {} {}", tr(language, "Cut"), c.right);
+    if c.left > 0 {
+        text.push_str(&format!(" + {} {}", c.left, tr(language, "mirrored")));
+    }
+    if let Some(edge) = &c.fold_edge {
+        text.push_str(&format!(" · {} ({edge})", tr(language, "on the fold")));
+    }
+    if !c.category.is_empty() {
+        text.push_str(&format!(" · {}", c.category));
+    }
+    text
+}
+
 /// Everything on the sheet, in sheet millimetres (y downward), as the print SVG draws it.
 fn marks(
     template: &GarmentTemplate,
@@ -295,8 +319,12 @@ fn marks(
             at: DVec2::new(MARGIN_MM, y + 5.),
             size: 5.,
             text: format!(
-                "{} — {} ({:.1} × {:.1} mm)",
-                panel.id, panel.name, size.x, size.y
+                "{} — {} ({:.1} × {:.1} mm){}",
+                panel.id,
+                panel.name,
+                size.x,
+                size.y,
+                cutting_label(panel, language)
             ),
         });
         y += LABEL_MM;

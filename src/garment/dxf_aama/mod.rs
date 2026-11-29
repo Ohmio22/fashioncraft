@@ -3,9 +3,9 @@
 //! The two dialects are the files pattern CAD systems, plotters and cutters pass pieces in.
 //! Both are ASCII DXF release 12 drawings in which each pattern piece is one BLOCK, placed in
 //! the drawing by an INSERT, with its lines sorted onto numbered layers (cut line on 1, turn
-//! and curve points on 2 and 3, notches on 4, grain line on 7, internal lines on 8, internal
-//! cutouts on 11, drill holes on 13, sew line on 14, annotation on 15) and its name, size and
-//! quantity written as `Key: value` texts. ASTM D6673 keeps the AAMA layers and adds layers
+//! and curve points on 2 and 3, notches on 4, mirror (fold) line on 6, grain line on 7,
+//! internal lines on 8, internal cutouts on 11, drill holes on 13, sew line on 14, annotation
+//! on 15) and its name, size and quantity written as `Key: value` texts. ASTM D6673 keeps the AAMA layers and adds layers
 //! for notch shapes (80–83). [`write`] writes pieces in either dialect; [`read`] reads both,
 //! tells which one a file is, and lists what it could not take instead of dropping it.
 //!
@@ -195,6 +195,9 @@ pub struct Piece {
     pub quantity: Quantity,
     /// What the piece is cut from; FashionCraft writes the fabric's name.
     pub material: String,
+    /// The cutting category (shell, lining, interfacing…), the `Category:` text; empty when
+    /// the file gives none.
+    pub category: String,
     /// The cut line (layer 1).
     pub cut: Ring,
     /// The sew line (layer 14); `None` when it is the cut line (no seam allowance).
@@ -207,6 +210,8 @@ pub struct Piece {
     pub notches: Vec<NotchMark>,
     /// From the first point to the second: the warp's direction.
     pub grain: Option<[DVec2; 2]>,
+    /// The mirror (fold) line, layer 6: the piece is a half, cut on the fold along this line.
+    pub mirror: Option<[DVec2; 2]>,
     pub drill_holes: Vec<DVec2>,
     /// Texts of the piece that are not one of its known keys, kept to show.
     pub annotations: Vec<String>,

@@ -149,9 +149,166 @@ pub struct Panel {
     pub pins: Vec<Corner>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pin_points: Vec<DVec2>,
+    /// Cutting-room data: how many to cut, on the fold or not, the cutting category and
+    /// notes. Draft data only; absent in older documents and when it is the default.
+    #[serde(default, skip_serializing_if = "CutInfo::is_default")]
+    pub cutting: CutInfo,
 }
 fn is_zero(value: &f64) -> bool {
     *value == 0.
+}
+
+/// How a piece is cut, as a workshop's cutting list states it: how many as drawn (right) and
+/// mirrored (left), the straight boundary it is placed on the fold along, the cutting
+/// category (shell, lining, interfacing…) and free notes for the cutter. It feeds the
+/// DXF-AAMA/ASTM export (`Quantity: R,L`, mirror line, `Category:`, annotations) and the 1:1
+/// print. Draft data only: it never changes rest geometry, the mesh, the physics or the
+/// saved drape.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CutInfo {
+    /// Pieces cut as drawn.
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub right: u32,
+    /// Pieces cut mirrored: the other half of a left/right pair.
+    #[serde(default, skip_serializing_if = "is_zero_count")]
+    pub left: u32,
+    /// The straight outline boundary the piece is laid on the fold along, by boundary name (a
+    /// rectangle names a side: top, right, bottom or left). One that no longer names a
+    /// straight boundary is ignored and shown as missing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fold_edge: Option<String>,
+    /// What the piece is cut from in the cutting room: shell, lining, interfacing…
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub category: String,
+    /// Notes for the cutter, one line each.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
+}
+
+fn one() -> u32 {
+    1
+}
+fn is_one(value: &u32) -> bool {
+    *value == 1
+}
+fn is_zero_count(value: &u32) -> bool {
+    *value == 0
+}
+
+impl Default for CutInfo {
+    fn default() -> Self {
+        Self {
+            right: 1,
+            left: 0,
+            fold_edge: None,
+            category: String::new(),
+            notes: vec![],
+        }
+    }
+}
+
+impl CutInfo {
+    /// Most pieces of one kind a cutting list asks for.
+    pub const MAX_COUNT: u32 = 999;
+    /// Longest category, characters.
+    pub const MAX_CATEGORY: usize = 80;
+    /// Most notes, and the longest note, characters.
+    pub const MAX_NOTES: usize = 16;
+    pub const MAX_NOTE: usize = 200;
+
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+    pub fn validate(&self) -> Result<(), String> {
+        if self.right + self.left == 0
+            || self.right > Self::MAX_COUNT
+            || self.left > Self::MAX_COUNT
+        {
+            return Err(format!(
+                "A piece is cut 1 to {} times as drawn and mirrored together",
+                2 * Self::MAX_COUNT
+            ));
+        }
+        let plain = |text: &str| !text.chars().any(char::is_control);
+        if self.category.chars().count() > Self::MAX_CATEGORY || !plain(&self.category) {
+            return Err(format!(
+                "A cutting category is one line of at most {} characters",
+                Self::MAX_CATEGORY
+            ));
+        }
+        if self.notes.len() > Self::MAX_NOTES
+            || self
+                .notes
+                .iter()
+                .any(|n| n.chars().count() > Self::MAX_NOTE || !plain(n))
+        {
+            return Err(format!(
+                "A piece holds at most {} cutting notes of one line and {} characters each",
+                Self::MAX_NOTES,
+                Self::MAX_NOTE
+            ));
+        }
+        if self
+            .fold_edge
+            .as_ref()
+            .is_some_and(|e| e.is_empty() || e.len() > 128)
+        {
+            return Err("A fold boundary needs a boundary name".into());
+        }
+        Ok(())
+    }
+}
+
+impl Panel {
+    /// The boundaries a piece can be laid on the fold along: its straight outline boundaries
+    /// (a rectangle's four sides), in outline order.
+    pub fn fold_candidates(&self) -> Vec<String> {
+        match &self.polygon {
+            Some(polygon) => polygon
+                .edges
+                .iter()
+                .filter(|e| !polygon.curves.contains_key(*e))
+                .cloned()
+                .collect(),
+            None => ["top", "right", "bottom", "left"]
+                .map(String::from)
+                .to_vec(),
+        }
+    }
+
+    /// The fold line in material coordinates: the ends of the straight boundary the piece is
+    /// cut on the fold along. `None` when it is not cut on the fold or the boundary is gone or
+    /// curved.
+    pub fn fold_line(&self) -> Option<[DVec2; 2]> {
+        let edge = self.cutting.fold_edge.as_deref()?;
+        match &self.polygon {
+            Some(polygon) => {
+                let i = polygon.edges.iter().position(|e| e == edge)?;
+                if polygon.curves.contains_key(edge) {
+                    return None;
+                }
+                let n = polygon.points.len();
+                Some([polygon.points[i], polygon.points[(i + 1) % n]])
+            }
+            None => {
+                let (w, h) = (self.pattern.width, self.pattern.height);
+                let (a, b, c, d) = (
+                    DVec2::ZERO,
+                    DVec2::new(w, 0.),
+                    DVec2::new(w, h),
+                    DVec2::new(0., h),
+                );
+                match edge {
+                    "top" => Some([a, b]),
+                    "right" => Some([b, c]),
+                    "bottom" => Some([c, d]),
+                    "left" => Some([d, a]),
+                    _ => None,
+                }
+            }
+        }
+    }
 }
 impl Panel {
     pub fn boundary_vertices(&self, side: Side, offset: usize) -> Vec<usize> {
@@ -1096,6 +1253,10 @@ impl GarmentTemplate {
             {
                 return Err("Non-finite 2D layout".into());
             }
+            panel
+                .cutting
+                .validate()
+                .map_err(|e| format!("Panel {}: {e}", panel.id))?;
             let f = self
                 .fabrics
                 .iter()
@@ -1586,6 +1747,7 @@ impl GarmentTemplate {
                 Panel {
                     polygon: None,
                     pin_points: vec![],
+                    cutting: Default::default(),
                     layout_2d: None,
                     layout_rotation_degrees: 0.,
                     id: "left".into(),
@@ -1607,6 +1769,7 @@ impl GarmentTemplate {
                 Panel {
                     polygon: None,
                     pin_points: vec![],
+                    cutting: Default::default(),
                     layout_2d: None,
                     layout_rotation_degrees: 0.,
                     id: "right".into(),

@@ -27,7 +27,15 @@ by an INSERT in a row. Inside each block:
 | 2 / 3 | Turn / curve points | A POINT on every point of the lines above: turn points on every outline point of the panel, curve points on the points sampled along its curves |
 | 4 | Notches | A POINT on the cut line: Z (group 30) its depth, thickness (39) its opening (V notches only), angle (50) the direction it cuts into the piece, degrees counter-clockwise from +X |
 | 7 | Grain line | LINE through the middle of the piece, 60 % of its extent along the grain, drawn in the warp's direction |
+| 13 | Drill holes | A POINT at the centre of every button on the piece |
+| 8 | Buttonholes | An open two-point POLYLINE along every buttonhole's slit, with the other internal lines |
 | 1 | Piece System Text | `Piece Name:`, `Quantity: R,L`, `Size:` and `Material:` (the fabric's name) |
+| 15 | Annotation | `Category:` when the piece has a cutting category, then the piece's notes, one text each |
+| 6 | Mirror (fold) line | LINE along the straight boundary a piece cut on the fold is placed on |
+
+Layers 6 and 13 are declared in the layer table only by files that use them, so a garment
+without buttons or fold lines is written exactly as before. Zippers, topstitching, piping and
+3D objects are not cutting marks and stay out of the file.
 
 Once in the drawing, on layer 1 below the pieces, the Style System Text: `Style Name:`,
 `Creation Date:` (dd-mm-yyyy) and `Creation Time:` (hh:mm), both in UTC, `Author:`
@@ -43,6 +51,22 @@ farther than 0.25 mm from the curve, the same sampling as the 1:1 print.
 
 The export dialog chooses the dialect (AAMA or ASTM), the units (metric or english), the size
 label, the pieces (all, or the selected ones) and how many of each to cut as drawn and mirrored.
+Each piece's count starts from its own cutting data; a count changed in the dialog is for that
+export only.
+
+## Cutting data
+
+Every piece stores its cutting data in the document (`Panel::cutting`, edited in the Piece
+inspector under **Cutting**): how many to cut as drawn and mirrored, the straight boundary it is
+cut on the fold along, its cutting category and notes for the cutter. The export writes them as
+`Quantity: R,L`, the mirror line on layer 6, `Category:` and annotation texts on layer 15; the
+import stores them back into the new panels. The 1:1 print adds them to each piece's label.
+
+The field is written only when it differs from the default (one as drawn, nothing else), so
+older documents load and save unchanged. It is draft data: it is left out of the physics
+comparison and of the saved drape's mesh signature, so changing it never resets the drape. A
+fold boundary that a later edit renames or curves is ignored by the export and shown as missing
+in the inspector; the piece is still drawn and simulated as the half it is.
 
 **AAMA and ASTM differ little in what FashionCraft writes.** ASTM files carry the ASTM version
 line and declare the ASTM notch layers 80–83. FashionCraft has only slit and V notches, and both
@@ -78,8 +102,13 @@ step.
 - Internal lines (8) inside the piece, internal cutouts (11, with their own allowance when a sew
   line on 14 goes round them).
 - `Piece Name`, `Quantity` (`n` or `R,L`), `Size` or `Size Name` (else the sample size),
-  `Material` or `Category`; and `Style Name`, `Sample Size`, `Author` and `Units`.
-- Keys are matched without regard to case or spacing.
+  `Material`, `Category` (also the material when the file gives no `Material`); and
+  `Style Name`, `Sample Size`, `Author` and `Units`.
+- Keys are matched without regard to case or spacing, on whichever layer the text sits:
+  a `Piece Name:` on the annotation layer 15 names the piece. Only texts that are no key
+  stay annotations.
+- The first straight mirror (fold) line (6): the boundary it lies on (within 0.5 mm) is shown
+  as the fold boundary. The piece still comes in as drawn, so a half piece stays a half.
 - Units come from the `Units:` text, else `$INSUNITS`. With neither, the user types the
   millimetres per unit.
 - The file may be UTF-8 or Windows-1252, and `\U+XXXX` escapes are decoded.
@@ -98,14 +127,17 @@ its points (layer 5, notches on layer 4), a grade reference line on layer 5 and 
 in a `.rul` file beside the DXF. A `.rul` beside a DXF being imported is read with it. What is
 written and why: [grading](grading.md).
 
-**Shown but not stored:** size, quantity and material.
+**Stored in the new panels:** quantity, category, fold boundary, and the texts that are no key
+as cutting notes (at most 16, of 200 characters each).
+
+**Shown but not stored:** size and material (the pieces take the fabric chosen in the review).
 
 **Not imported, and listed:**
-- Mirror (fold) lines (6): the piece comes in as drawn, so a half piece stays a half.
+- Extra or closed mirror lines (6), and a mirror line that lies on no straight boundary (noted).
 - Grade reference lines (5), stripe and plaid lines (9, 10) and quality validation curves
   (84–87).
 - Drill holes (13).
-- Texts other than the keys above (`Rotation:`, `Flip:`, annotation on 15, and so on). Grade
+- Texts other than the keys above (`Rotation:`, `Flip:`, free annotation on 15, and so on). Grade
   rule numbers and point marks (texts on layers 2–5, 13 and 80–83) are counted in one line.
 - SPLINE, ELLIPSE, HATCH and other entities; entities on layers that are not numbered; entities
   outside a block; arrays of insertions.
@@ -145,6 +177,9 @@ The samples are in `tests/fixtures/dxf-aama/`:
   below, independently of FashionCraft's writer. They cover an arc on the outline, notches as
   points and as a line, every ASTM notch layer, a piece inserted turned 90°, a cutout, inch
   units and entities that must be listed.
+- `handmade-layer15-aama.dxf`, written by hand the same way: every piece text (`Piece Name:`,
+  `Quantity:`, `Category:` and a free note) on the annotation layer 15, with a mirror line and
+  a drill hole.
 
 No sample comes from Marvelous Designer or CLO.
 

@@ -340,3 +340,41 @@ fn labels_are_escaped_and_kept_in_the_pdf_alphabet() {
         .any(|w| w == expected.as_slice());
     assert!(raw, "{info}");
 }
+
+/// The cutting list rides on each piece's label: how many as drawn and mirrored, the fold
+/// boundary and the category. A piece cut once as drawn keeps the label it always had.
+#[test]
+fn each_piece_label_carries_its_cutting_data() {
+    let mut project = project();
+    let plain = project.template.panels[1].name.clone();
+    let first = &mut project.template.panels[0];
+    first.cutting.left = 1;
+    first.cutting.category = "Lining".into();
+    first.cutting.fold_edge = Some("hem".into());
+    for (language, expected) in [
+        (
+            PrintLanguage::English,
+            " ? Cut 1 + 1 mirrored ? on the fold \\(hem\\) ? Lining)",
+        ),
+        (
+            PrintLanguage::Spanish,
+            " ? Cortar 1 + 1 en espejo ? al doblez \\(hem\\) ? Lining)",
+        ),
+    ] {
+        let options = PrintOptions {
+            language,
+            ..no_cover(Paper::A4)
+        };
+        let (bytes, _) = pdf(&project.template, options);
+        let all = pages(&objects(&bytes));
+        let text: String = all.iter().map(|(_, body)| body.as_str()).collect();
+        assert!(text.contains(expected), "{language:?}: no {expected}");
+        // The other piece's label ends at its size, as before.
+        let label = text
+            .lines()
+            .find(|l| l.contains(&format!(" {plain} \\(")))
+            .expect("second label");
+        assert!(label.contains(" mm\\))"), "{label}");
+        assert!(!label.contains("Cut"), "{label}");
+    }
+}

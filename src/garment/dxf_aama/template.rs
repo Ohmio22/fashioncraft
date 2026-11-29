@@ -15,18 +15,20 @@ use crate::{
         markings::{self, MAX_ALLOWANCE_M, MAX_NOTCH_LENGTH_M, Notch, NotchKind},
         meshing::MeshingSettings,
         polygon::PolygonPattern,
-        template::{Panel, Placement},
+        template::{CutInfo, Panel, Placement},
+        trims::TrimKind,
     },
     model::Pattern,
 };
 use glam::{DVec2, DVec3};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Per-piece facts the garment does not hold, chosen when exporting.
+/// Per-piece facts chosen when exporting.
 #[derive(Clone, Debug, Default)]
 pub struct PieceOptions {
     pub size: String,
-    /// How many of each piece to cut, by panel id; one as drawn when absent.
+    /// How many of each piece to cut for this export only, by panel id; the piece's own
+    /// cutting data when absent.
     pub quantities: BTreeMap<String, Quantity>,
     /// Only these panels, by id; every panel when `None`.
     pub panels: Option<BTreeSet<String>>,
@@ -142,6 +144,7 @@ pub fn piece(
         .find(|f| f.id == panel.fabric)
         .map(|f| f.name.clone())
         .unwrap_or_default();
+    let cutting = &panel.cutting;
     let mut piece = Piece {
         name: panel.name.clone(),
         size: options.size.clone(),
@@ -149,8 +152,14 @@ pub fn piece(
             .quantities
             .get(&panel.id)
             .copied()
-            .unwrap_or_default(),
+            .unwrap_or(Quantity {
+                right: cutting.right,
+                left: cutting.left,
+            }),
         material: fabric,
+        category: cutting.category.clone(),
+        mirror: panel.fold_line().map(|[a, b]| [out(a), out(b)]),
+        annotations: cutting.notes.clone(),
         ..Default::default()
     };
     let Some(polygon) = &panel.polygon else {
@@ -163,6 +172,7 @@ pub fn piece(
         ];
         piece.cut = out_ring(&points, &[true; 4]);
         piece.grain = Some(grain_line(&points, panel.grain_degrees));
+        trim_marks(template, panel, &mut piece);
         return Ok(piece);
     };
     let Outline {
@@ -240,26 +250,32 @@ pub fn piece(
     }
     let material = polygon.outer_points().map_err(fail)?;
     piece.grain = Some(grain_line(&material, panel.grain_degrees));
+    trim_marks(template, panel, &mut piece);
     Ok(piece)
 }
 
-/// A grain line through the middle of the outline, 60 % of its extent along the grain.
+/// The panel's buttons and buttonholes as workshop marks: a button is a drill hole at its
+/// centre (layer 13), a buttonhole an internal line along its slit (layer 8), so the cutting
+/// room marks where each goes. Other trims (zippers, topstitching, piping, objects) are not
+/// cutting marks and stay out of the file.
+fn trim_marks(template: &GarmentTemplate, panel: &Panel, piece: &mut Piece) {
+    for trim in template.trims.iter().filter(|t| t.panel_id == panel.id) {
+        match &trim.kind {
+            TrimKind::Button { center_m, .. } => piece.drill_holes.push(out(*center_m)),
+            TrimKind::Buttonhole { start_m, end_m, .. } => piece.internal.push(Line {
+                points: vec![out(*start_m), out(*end_m)],
+                turns: vec![true, true],
+                closed: false,
+            }),
+            _ => {}
+        }
+    }
+}
+
+/// The grain line through the middle of the outline, 60 % of its extent along the grain, as
+/// the board draws it, in DXF orientation.
 fn grain_line(outline: &[DVec2], degrees: f64) -> [DVec2; 2] {
-    let angle = degrees.to_radians();
-    let d = DVec2::new(angle.cos(), angle.sin());
-    let (lo, hi) = outline.iter().fold(
-        (DVec2::splat(f64::INFINITY), DVec2::splat(f64::NEG_INFINITY)),
-        |(lo, hi), p| (lo.min(*p), hi.max(*p)),
-    );
-    let centre = (lo + hi) * 0.5;
-    let (near, far) = outline
-        .iter()
-        .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), p| {
-            let s = (*p - centre).dot(d);
-            (a.min(s), b.max(s))
-        });
-    let half = (far - near) * 0.3;
-    [out(centre - d * half), out(centre + d * half)]
+    markings::grain_line(outline, degrees).map(out)
 }
 
 /// Every panel (or the chosen ones) as pieces.
@@ -345,6 +361,9 @@ pub fn now_utc() -> (String, String) {
 pub struct Converted {
     pub polygon: PolygonPattern,
     pub grain_degrees: f64,
+    /// The straight boundary the file's mirror (fold) line lies on: the piece is a half, cut
+    /// on the fold along it. The piece itself comes in as drawn.
+    pub fold_edge: Option<String>,
     pub size: DVec2,
     pub notes: Vec<String>,
 }
@@ -797,6 +816,16 @@ pub fn convert(piece: &Piece) -> Result<Converted, String> {
             90.
         }
     };
+    let fold_edge = piece.mirror.and_then(|[a, b]| {
+        let found = fold_boundary(&polygon, frame.map(a), frame.map(b));
+        if found.is_none() {
+            notes.push(
+                "The mirror (fold) line lies on no straight boundary of the outline; left out"
+                    .into(),
+            );
+        }
+        found
+    });
     if !piece.drill_holes.is_empty() {
         notes.push(format!(
             "{} drill hole(s) not imported",
@@ -805,15 +834,36 @@ pub fn convert(piece: &Piece) -> Result<Converted, String> {
     }
     if !piece.annotations.is_empty() {
         notes.push(format!(
-            "Texts not imported: {}",
+            "Texts kept as the piece's cutting notes: {}",
             piece.annotations.join(" · ")
         ));
     }
     Ok(Converted {
         polygon,
         grain_degrees,
+        fold_edge,
         size: hi - lo,
         notes,
+    })
+}
+
+/// How far, metres, a mirror line's ends and a boundary's ends may be apart and still be the
+/// same line.
+const FOLD_TOLERANCE_M: f64 = 0.0005;
+
+/// The straight outline boundary that runs from `a` to `b` (either way), when one does.
+fn fold_boundary(polygon: &PolygonPattern, a: DVec2, b: DVec2) -> Option<String> {
+    let n = polygon.points.len();
+    (0..n).find_map(|i| {
+        let edge = &polygon.edges[i];
+        if polygon.curves.contains_key(edge) {
+            return None;
+        }
+        let (p, q) = (polygon.points[i], polygon.points[(i + 1) % n]);
+        let near = |x: DVec2, from: DVec2, to: DVec2| {
+            super::read::segment_distance(x, from, to) <= FOLD_TOLERANCE_M
+        };
+        (near(p, a, b) && near(q, a, b) && near(a, p, q) && near(b, p, q)).then(|| edge.clone())
     })
 }
 
@@ -855,6 +905,30 @@ fn simplify(points: &mut Vec<DVec2>, limit: usize) -> f64 {
             return tolerance;
         }
         tolerance *= 1.5;
+    }
+}
+
+/// A piece's cutting data as the file gives it: its quantity, the boundary its mirror line
+/// lies on, its category and its other texts as notes, cut to what a panel holds.
+fn cutting_of(piece: &Piece, fold_edge: Option<String>) -> CutInfo {
+    let max = CutInfo::MAX_COUNT;
+    let line = |text: &str, limit: usize| -> String {
+        text.chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .take(limit)
+            .collect()
+    };
+    CutInfo {
+        right: piece.quantity.right.min(max),
+        left: piece.quantity.left.min(max),
+        fold_edge,
+        category: line(&piece.category, CutInfo::MAX_CATEGORY),
+        notes: piece
+            .annotations
+            .iter()
+            .take(CutInfo::MAX_NOTES)
+            .map(|n| line(n, CutInfo::MAX_NOTE))
+            .collect(),
     }
 }
 
@@ -929,6 +1003,7 @@ pub fn prepare(
             layout_rotation_degrees: 0.,
             pins: vec![],
             pin_points: vec![],
+            cutting: cutting_of(piece, converted.fold_edge),
         });
         x += converted.size.x + 0.1;
         selected_id = Some(id);

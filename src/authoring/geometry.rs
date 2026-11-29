@@ -45,6 +45,7 @@ pub(super) fn add_polygon(
         placement,
         pins: vec![],
         pin_points: vec![],
+        cutting: Default::default(),
         layout_2d: Some(origin),
         layout_rotation_degrees: 0.,
     };

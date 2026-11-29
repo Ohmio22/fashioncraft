@@ -1593,6 +1593,8 @@ impl Atelier {
                 .on_hover_text(i18n::tr(ui_lang, "Snap to pattern points, segment midpoints and lines"));
             let display = &mut self.prefs.pattern_display;
             ui.checkbox(&mut display.names, i18n::tr(ui_lang, "Piece names"));
+            ui.checkbox(&mut display.grain, i18n::tr(ui_lang, "Grain lines"))
+                .on_hover_text(i18n::tr(ui_lang, "Draws each piece's grain line with arrows at both ends, turned with the piece"));
             ui.checkbox(&mut display.lengths, i18n::tr(ui_lang, "Segment lengths"))
                 .on_hover_text(i18n::tr(ui_lang, "Rest length of every outline segment, in millimetres"));
             ui.checkbox(&mut display.grid, i18n::tr(ui_lang, "Grid"));
@@ -3132,6 +3134,51 @@ impl Atelier {
                     format!("body_{}", panel.id),
                     point(DVec2::new(panel.pattern.width, panel.pattern.height) * 0.5),
                 ));
+                // The grain line, turned with the piece: thin and grey with an open arrow at
+                // each end, so it reads without competing with the outline.
+                if display.grain {
+                    let outline = match self.board_polygon(i) {
+                        Some(poly) => poly.outer_points().ok(),
+                        None => {
+                            let (w, h) = (panel.pattern.width, panel.pattern.height);
+                            Some(vec![
+                                DVec2::ZERO,
+                                DVec2::new(w, 0.),
+                                DVec2::new(w, h),
+                                DVec2::new(0., h),
+                            ])
+                        }
+                    };
+                    if let Some(outline) = outline
+                        && let Some([a, b]) = super::board_display::board_grain_line(
+                            &outline,
+                            panel.grain_degrees,
+                            origin,
+                            angle,
+                        )
+                    {
+                        let (pa, pb) = (board.screen(rect, a), board.screen(rect, b));
+                        // Too short on screen to read: left out rather than a smudge.
+                        if pa.distance(pb) >= 24. {
+                            let ink = if locked {
+                                Color32::from_gray(0xA8)
+                            } else {
+                                Color32::from_rgb(0x5A, 0x63, 0x70)
+                            };
+                            let stroke = Stroke::new(1.1, ink);
+                            painter.line_segment([pa, pb], stroke);
+                            let v = |p: egui::Pos2| DVec2::new(f64::from(p.x), f64::from(p.y));
+                            for head in super::board_display::grain_arrowheads(v(pa), v(pb), 7.) {
+                                painter.add(egui::Shape::line(
+                                    head.iter()
+                                        .map(|p| egui::pos2(p.x as f32, p.y as f32))
+                                        .collect(),
+                                    stroke,
+                                ));
+                            }
+                        }
+                    }
+                }
                 // A locked piece offers no handle: board picking ignores it.
                 if selected && self.authoring.tool == Tool::Edit && !locked {
                     let handle = point(self.rotation_handle(i));
