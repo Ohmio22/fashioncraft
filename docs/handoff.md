@@ -25,6 +25,13 @@ The 2D canvas has two surfaces, Graphite (default) and Paper / cutting table
 board changes; panels keep the theme. The grid is metric in three levels, 10/50/100 mm, thinning
 out with zoom (`board_display::grid_levels`, `grid_tier`); the rulers follow the surface.
 
+Pieces draw a translucent fill, the sewing line leading and the cutting line outside it when the
+piece has an allowance; selection is fuchsia and nothing else is. The label is inside the piece
+(name, then `board_display::cut_label` from `CutInfo`, English/Spanish), fitted to the outline's
+width at its middle (`level_span`) and laid out with the grain line so they never cross
+(`label_layout`). Limit: the allowance band between the two lines is not filled (egui fills only
+convex shapes; the band would need its own triangulation).
+
 ## Vicu, the Assistant's mascot — 28 November 2026
 
 `src/atelier/vicu.rs` draws the Assistant's vicuña (artwork in `assets/branding/vicu/`, see its

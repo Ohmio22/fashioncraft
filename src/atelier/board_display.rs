@@ -1,11 +1,16 @@
 //! Pattern display overlays for the 2D board: piece names, outline segment lengths, the grid and
 //! the avatar's front silhouette. Everything here is presentation only: it reads the template and
 //! the collider surface and never writes a material coordinate, a placement or the history.
+use super::i18n::Language;
 use eframe::egui::Color32;
 use fashioncraft::{
     authoring,
     avatar::SurfaceMesh,
-    garment::{curves, markings, polygon::PolygonPattern, template::Placement},
+    garment::{
+        curves, markings,
+        polygon::PolygonPattern,
+        template::{CutInfo, Placement},
+    },
 };
 use glam::DVec2;
 use serde::{Deserialize, Serialize};
@@ -53,7 +58,28 @@ pub(super) struct BoardColors {
     pub(super) silhouette: Color32,
     /// Secondary text and marks drawn straight on the board: scale bar, size readout.
     pub(super) muted: Color32,
+    /// The sewing line, the piece's editable outline: the line that leads on screen.
+    pub(super) sew: Color32,
+    /// The cutting line around the seam allowance.
+    pub(super) cut: Color32,
+    /// Grain lines and internal lines.
+    pub(super) grain: Color32,
+    /// Notch marks.
+    pub(super) notch: Color32,
+    /// A piece's name and the line under it.
+    pub(super) label: Color32,
+    pub(super) label_sub: Color32,
+    /// The selection: outline, nodes and the chosen piece's name. Fuchsia, used for nothing
+    /// else on the board.
+    pub(super) selection: Color32,
+    /// Lines of pieces locked in 2D.
+    pub(super) locked_ink: Color32,
 }
+
+/// Selection fuchsia.
+pub(super) const FUCHSIA: Color32 = Color32::from_rgb(0xdd, 0x2c, 0xce);
+/// Selection fuchsia lightened for strokes on the dark board.
+pub(super) const FUCHSIA_INK: Color32 = Color32::from_rgb(0xe6, 0x5f, 0xd9);
 
 /// Graphite board: the sunken board tone of the dark interface.
 const GRAPHITE: Color32 = Color32::from_rgb(0x1f, 0x20, 0x23);
@@ -81,6 +107,14 @@ impl PatternDisplay {
                 locked: tint(255, 254, 250, 0.4),
                 silhouette: Color32::from_rgb(0xe6, 0xe1, 0xd6),
                 muted: Color32::from_rgb(0x4b, 0x4e, 0x57),
+                sew: Color32::from_rgb(0x14, 0x15, 0x19),
+                cut: Color32::from_rgb(0x3a, 0x3c, 0x43),
+                grain: Color32::from_rgb(0x3a, 0x3c, 0x43),
+                notch: Color32::from_rgb(0x14, 0x15, 0x19),
+                label: Color32::from_rgb(0x14, 0x15, 0x19),
+                label_sub: Color32::from_rgb(0x4b, 0x4e, 0x57),
+                selection: FUCHSIA,
+                locked_ink: Color32::from_rgb(0xa8, 0xa9, 0xad),
             }
         } else {
             BoardColors {
@@ -95,6 +129,14 @@ impl PatternDisplay {
                 locked: tint(226, 219, 206, 0.035),
                 silhouette: Color32::from_rgb(0x29, 0x2a, 0x2e),
                 muted: Color32::from_rgb(0xa4, 0xa6, 0xad),
+                sew: Color32::from_rgb(0xde, 0xdf, 0xe3),
+                cut: tint(232, 232, 234, 0.5),
+                grain: Color32::from_rgb(0xc9, 0xca, 0xd0),
+                notch: Color32::from_rgb(0xf0, 0xf0, 0xf2),
+                label: Color32::from_rgb(0xec, 0xec, 0xee),
+                label_sub: Color32::from_rgb(0xa4, 0xa6, 0xad),
+                selection: FUCHSIA_INK,
+                locked_ink: Color32::from_rgb(0x5c, 0x5e, 0x64),
             }
         }
     }
@@ -143,6 +185,137 @@ impl Default for PatternDisplay {
             grain: true,
         }
     }
+}
+
+/// The cutting line under a piece's name on the board, as a cutting list says it: how many to
+/// cut, then on the fold or as a mirrored pair. `on_fold` is whether the fold boundary is
+/// valid ([`Panel::fold_line`](fashioncraft::garment::template::Panel::fold_line)).
+pub(super) fn cut_label(language: Language, cutting: &CutInfo, on_fold: bool) -> String {
+    let spanish = language == Language::Spanish;
+    let total = cutting.right + cutting.left;
+    let mut text = if spanish {
+        format!("Cortar ×{total}")
+    } else {
+        format!("Cut ×{total}")
+    };
+    if on_fold {
+        text.push_str(if spanish {
+            " · Al doblez"
+        } else {
+            " · On fold"
+        });
+    }
+    if cutting.left > 0 {
+        if cutting.right == cutting.left {
+            text.push_str(if spanish {
+                " · Par simétrico"
+            } else {
+                " · Mirrored pair"
+            });
+        } else if cutting.right == 0 {
+            text.push_str(if spanish {
+                " · En espejo"
+            } else {
+                " · Mirrored"
+            });
+        } else if spanish {
+            text.push_str(&format!(
+                " · {} + {} en espejo",
+                cutting.right, cutting.left
+            ));
+        } else {
+            text.push_str(&format!(" · {} + {} mirrored", cutting.right, cutting.left));
+        }
+    }
+    text
+}
+
+/// Where a piece's label and its grain line go on screen (pixels), so they never cross.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct LabelLayout {
+    /// Centre of the label block.
+    pub(super) centre: DVec2,
+    /// The grain line's visible pieces: the whole line, or the line broken around the label.
+    /// The arrowheads stay at the line's true ends.
+    pub(super) grain: Vec<[DVec2; 2]>,
+}
+
+/// Room kept between the label and the grain line, pixels.
+pub(super) const LABEL_GAP_PX: f64 = 5.;
+/// Shortest grain stub left on each side of a label it passes through, pixels: room for the
+/// arrowhead, so the label can stay centred on the piece at modest zooms.
+const GRAIN_STUB_PX: f64 = 7.;
+
+/// Lays a label of `size` (pixels) out at a piece's middle `centre` with its grain line `grain`
+/// (screen pixels, centred on the piece). A grain line that runs mostly up and down passes
+/// behind the label and is broken around it, keeping both halves equal; a mostly level one, or
+/// one too short to break, stays whole and the label sits just above it.
+pub(super) fn label_layout(centre: DVec2, grain: Option<[DVec2; 2]>, size: DVec2) -> LabelLayout {
+    let Some([a, b]) = grain else {
+        return LabelLayout {
+            centre,
+            grain: vec![],
+        };
+    };
+    let middle = (a + b) * 0.5;
+    let along = b - a;
+    let length = along.length();
+    let u = along.normalize_or_zero();
+    let (hw, hh) = (size.x * 0.5, size.y * 0.5);
+    if u == DVec2::ZERO {
+        return LabelLayout {
+            centre,
+            grain: vec![],
+        };
+    }
+    if u.y.abs() >= u.x.abs() {
+        // Half of the label's extent along the line, where the line leaves the label box.
+        let reach = (if u.x.abs() > 1e-9 {
+            hw / u.x.abs()
+        } else {
+            f64::INFINITY
+        })
+        .min(if u.y.abs() > 1e-9 {
+            hh / u.y.abs()
+        } else {
+            f64::INFINITY
+        }) + LABEL_GAP_PX;
+        if length * 0.5 - reach >= GRAIN_STUB_PX {
+            return LabelLayout {
+                centre: middle,
+                grain: vec![[a, middle - u * reach], [middle + u * reach, b]],
+            };
+        }
+    }
+    // Beside the line, on its upper side on screen.
+    let mut normal = DVec2::new(u.y, -u.x);
+    if normal.y > 0. || (normal.y == 0. && normal.x < 0.) {
+        normal = -normal;
+    }
+    let offset = normal.x.abs() * hw + normal.y.abs() * hh + LABEL_GAP_PX;
+    LabelLayout {
+        centre: middle + normal * offset,
+        grain: vec![[a, b]],
+    }
+}
+
+/// The width of the closed outline `ring` along the level line through `at` (screen pixels):
+/// the span between the outline crossings on either side of `at`. `None` when `at` lies
+/// outside the outline. A label is fitted to this, not to the piece's bounding box, so it
+/// stays clear of sleeves and slanted sides.
+pub(super) fn level_span(ring: &[DVec2], at: DVec2) -> Option<f64> {
+    let mut xs: Vec<f64> = (0..ring.len())
+        .filter_map(|i| {
+            let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
+            ((a.y <= at.y) != (b.y <= at.y)).then(|| a.x + (at.y - a.y) / (b.y - a.y) * (b.x - a.x))
+        })
+        .collect();
+    xs.sort_by(f64::total_cmp);
+    xs.as_chunks::<2>()
+        .0
+        .iter()
+        .find(|[left, right]| *left <= at.x && at.x <= *right)
+        .map(|[left, right]| right - left)
 }
 
 /// Label for one outline segment, in the piece's local material frame (metres).
@@ -413,6 +586,109 @@ mod tests {
             assert!(colors.piece.a() < 255 && colors.selected.a() < 255);
             assert_eq!(colors.silhouette.a(), 255);
         }
+    }
+
+    #[test]
+    fn the_cut_label_reads_like_a_cutting_list_in_both_languages() {
+        let cut = |right, left| CutInfo {
+            right,
+            left,
+            ..Default::default()
+        };
+        assert_eq!(
+            cut_label(Language::English, &cut(1, 0), true),
+            "Cut ×1 · On fold"
+        );
+        assert_eq!(
+            cut_label(Language::Spanish, &cut(1, 0), true),
+            "Cortar ×1 · Al doblez"
+        );
+        assert_eq!(cut_label(Language::Spanish, &cut(2, 0), false), "Cortar ×2");
+        assert_eq!(
+            cut_label(Language::English, &cut(1, 1), false),
+            "Cut ×2 · Mirrored pair"
+        );
+        assert_eq!(
+            cut_label(Language::Spanish, &cut(1, 1), false),
+            "Cortar ×2 · Par simétrico"
+        );
+        assert_eq!(
+            cut_label(Language::English, &cut(2, 1), false),
+            "Cut ×3 · 2 + 1 mirrored"
+        );
+        assert_eq!(
+            cut_label(Language::Spanish, &cut(0, 1), false),
+            "Cortar ×1 · En espejo"
+        );
+    }
+
+    /// Whether the segment `p`–`q` passes through the box centred on `c` with half sizes `h`.
+    fn crosses_box(p: DVec2, q: DVec2, c: DVec2, h: DVec2) -> bool {
+        (0..=400).any(|i| {
+            let s = p.lerp(q, f64::from(i) / 400.) - c;
+            s.x.abs() < h.x && s.y.abs() < h.y
+        })
+    }
+
+    #[test]
+    fn the_label_and_the_grain_line_never_cross() {
+        let size = DVec2::new(90., 30.);
+        let half = size * 0.5;
+        let centre = DVec2::new(400., 300.);
+        // An upright grain line passes behind the label, broken into two equal halves.
+        let upright = [DVec2::new(400., 180.), DVec2::new(400., 420.)];
+        let layout = label_layout(centre, Some(upright), size);
+        assert_eq!(layout.centre, centre);
+        assert_eq!(layout.grain.len(), 2);
+        let lengths: Vec<f64> = layout.grain.iter().map(|[p, q]| p.distance(*q)).collect();
+        assert!((lengths[0] - lengths[1]).abs() < 1e-9, "{lengths:?}");
+        assert_eq!(layout.grain[0][0], upright[0]);
+        assert_eq!(layout.grain[1][1], upright[1]);
+        // Tilted, level and short lines: in every case nothing crosses the label box.
+        for degrees in [0., 20., 45., 70., 90., 110., 135., 180.] {
+            for length in [40., 120., 400.] {
+                let d = authoring::rotate_2d(DVec2::X, degrees) * length * 0.5;
+                let grain = [centre - d, centre + d];
+                let layout = label_layout(centre, Some(grain), size);
+                for [p, q] in &layout.grain {
+                    assert!(
+                        !crosses_box(*p, *q, layout.centre, half),
+                        "{degrees}° × {length}: {layout:?}"
+                    );
+                }
+                // The line itself never moves: it stays centred on the piece.
+                let first = layout.grain.first().unwrap();
+                let last = layout.grain.last().unwrap();
+                assert_eq!([first[0], last[1]], grain);
+            }
+        }
+        // A level line keeps its whole length and lifts the label above it.
+        let level = [DVec2::new(300., 300.), DVec2::new(500., 300.)];
+        let layout = label_layout(centre, Some(level), size);
+        assert_eq!(layout.grain, vec![level]);
+        assert!(layout.centre.y < centre.y);
+        // Without a grain line the label sits in the middle.
+        assert_eq!(label_layout(centre, None, size).centre, centre);
+    }
+
+    #[test]
+    fn labels_fit_the_outline_width_at_their_height_not_the_bounding_box() {
+        // A T shape: 300 px across the sleeves, 100 px across the body.
+        let tee = [
+            (0., 0.),
+            (300., 0.),
+            (300., 50.),
+            (200., 50.),
+            (200., 200.),
+            (100., 200.),
+            (100., 50.),
+            (0., 50.),
+        ]
+        .map(|(x, y)| DVec2::new(x, y));
+        assert_eq!(level_span(&tee, DVec2::new(150., 25.)), Some(300.));
+        assert_eq!(level_span(&tee, DVec2::new(150., 120.)), Some(100.));
+        // Beside the body, under a sleeve: outside the piece.
+        assert_eq!(level_span(&tee, DVec2::new(40., 120.)), None);
     }
 
     #[test]
