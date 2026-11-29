@@ -1032,15 +1032,17 @@ impl Atelier {
         {
             return;
         }
-        if ctx.input(|i| i.key_pressed(egui::Key::Delete))
-            && matches!(self.authoring.tool, Tool::Edit | Tool::Place)
+        if matches!(self.authoring.tool, Tool::Edit | Tool::Place)
+            && self.authoring.board.guides_ui.selected.is_none()
             && self.authoring.anchor.is_none()
             && self.authoring.edge.is_none()
             && self.authoring.selection.seam.is_none()
             && self.authoring.board.point_count() == 0
         {
             let panels = self.selected_panels();
-            if !panels.is_empty() {
+            if !panels.is_empty()
+                && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Delete))
+            {
                 self.edit(Command::RemovePanels { panels });
             }
         }

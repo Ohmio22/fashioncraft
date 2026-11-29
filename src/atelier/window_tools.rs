@@ -449,11 +449,15 @@ fn fitting_slots(slots: &[Slot], width: f32, named: bool) -> usize {
 }
 
 /// `button` with `name` under it, in a cell [`NAMED_PX`] wide, when `named`; otherwise the
-/// button alone. A name too long for the cell ends in an ellipsis; the tooltip has it whole.
+/// button alone. The tool's key follows its name in a quieter monospace, and the name of the
+/// tool in use takes the accent. A name too long for the cell ends in an ellipsis; the
+/// tooltip has it whole.
 fn named_cell<R>(
     ui: &mut egui::Ui,
     named: bool,
     name: &str,
+    keys: &str,
+    active: bool,
     button: impl FnOnce(&mut egui::Ui) -> R,
 ) -> R {
     if !named {
@@ -465,15 +469,78 @@ fn named_cell<R>(
         |ui| {
             ui.spacing_mut().item_spacing.y = 0.;
             let r = button(ui);
-            ui.add(
-                egui::Label::new(egui::RichText::new(name).size(9.))
-                    .truncate()
-                    .selectable(false),
+            let visuals = ui.visuals();
+            let ink = if active {
+                super::workspace::accent(visuals)
+            } else {
+                visuals.text_color()
+            };
+            let mut job = egui::text::LayoutJob::default();
+            job.append(
+                name,
+                0.,
+                egui::TextFormat::simple(egui::FontId::proportional(9.), ink),
             );
+            if !keys.is_empty() {
+                job.append(
+                    keys,
+                    4.,
+                    egui::TextFormat::simple(
+                        egui::FontId::monospace(8.5),
+                        visuals.weak_text_color(),
+                    ),
+                );
+            }
+            ui.add(egui::Label::new(job).truncate().selectable(false));
             r
         },
     )
     .inner
+}
+
+/// A modifier key as this platform writes it: the Mac symbols, else the key's name.
+pub(super) fn modifier_key(key: &'static str, mac: bool) -> &'static str {
+    match (key, mac) {
+        ("Shift", true) => "⇧",
+        ("Ctrl", true) => "⌘",
+        ("Alt", true) => "⌥",
+        ("Enter", true) => "↵",
+        ("Backspace", true) => "⌫",
+        ("Del", true) => "⌦",
+        _ => key,
+    }
+}
+
+/// What the modifier keys do while `tool` is active on the board, as (key, English text)
+/// pairs for the active tool strip. Only keys the board really handles are listed.
+pub(super) fn tool_modifiers(tool: Tool, drafting: bool) -> Vec<(&'static str, &'static str)> {
+    match tool {
+        Tool::Draw | Tool::InternalLine if drafting => vec![
+            ("Shift", "15° steps"),
+            ("Ctrl", "no snapping"),
+            ("Backspace", "last point"),
+            (
+                "Enter",
+                if tool == Tool::Draw {
+                    "close"
+                } else {
+                    "finish"
+                },
+            ),
+            ("Esc", "cancel"),
+        ],
+        Tool::Draw | Tool::InternalLine => vec![("Shift", "15° steps"), ("Ctrl", "no snapping")],
+        Tool::Rectangle | Tool::Ellipse | Tool::Sector => {
+            vec![("Ctrl", "no snapping"), ("Esc", "cancel")]
+        }
+        Tool::Edit => vec![
+            ("← →", "nudge 1 mm"),
+            ("Shift", "10 mm"),
+            ("Del", "delete point"),
+            ("Ctrl", "no snapping"),
+        ],
+        _ => vec![],
+    }
 }
 
 impl Atelier {
@@ -498,10 +565,27 @@ impl Atelier {
         self.tool_row_active(id) || self.command_checked(id)
     }
 
+    /// The 2D tool in use, as the tool row names it, with its keys: the most specific entry
+    /// of the row that is active.
+    pub(super) fn active_tool_2d(&self) -> Option<(Icon, &'static str, String)> {
+        TOOLS_2D
+            .iter()
+            .filter_map(|slot| match slot {
+                Slot::Group(group) => Some(group.entries),
+                _ => None,
+            })
+            .flat_map(|entries| entries.iter())
+            .filter_map(|entry| match *entry {
+                Run(id, icon, label) if self.tool_row_active(id) => Some((id, icon, label)),
+                _ => None,
+            })
+            .next_back()
+            .map(|(id, icon, label)| (icon, label, self.tool_keys(id)))
+    }
+
     /// `id`'s keys in the active keyboard map, as this platform writes them.
     pub(super) fn tool_keys(&self, id: CommandId) -> String {
-        keymap::label(self.prefs.keymap, id)
-            .or_else(|| id.descriptor().shortcut.map(String::from))
+        keymap::effective_label(self.prefs.keymap, id)
             .map(|k| keymap::shown(&k))
             .unwrap_or_default()
     }
@@ -552,7 +636,7 @@ impl Atelier {
         ui.painter().hline(
             pane,
             rect.bottom(),
-            Stroke::new(1., Color32::from_black_alpha(90)),
+            Stroke::new(1., ui.visuals().widgets.noninteractive.bg_stroke.color),
         );
     }
 
@@ -574,7 +658,7 @@ impl Atelier {
                 );
                 let named = self.prefs.tool_names;
                 let name = i18n::tr(self.prefs.language, "Quick");
-                let quick = named_cell(ui, named, name, |ui| {
+                let quick = named_cell(ui, named, name, "Q", false, |ui| {
                     icons::icon_only(ui, Icon::Bolt, TOOL_PX, false, &tip)
                 });
                 self.smoke_target("quick_open", quick.rect.center());
@@ -583,10 +667,10 @@ impl Atelier {
                 }
             }
             Slot::Hint => {
-                let hint = i18n::tr(self.prefs.language, self.board_hint());
+                let hint = self.board_hint_text();
                 let name = i18n::tr(self.prefs.language, "Hint");
-                named_cell(ui, self.prefs.tool_names, name, |ui| {
-                    icons::icon_only(ui, Icon::Info, TOOL_PX, false, hint)
+                named_cell(ui, self.prefs.tool_names, name, "", false, |ui| {
+                    icons::icon_only(ui, Icon::Info, TOOL_PX, false, &hint)
                 });
             }
         }
@@ -657,11 +741,7 @@ impl Atelier {
                     }
                     Slot::Hint => {
                         ui.separator();
-                        ui.label(
-                            egui::RichText::new(i18n::tr(language, self.board_hint()))
-                                .small()
-                                .weak(),
-                        );
+                        ui.label(egui::RichText::new(self.board_hint_text()).small().weak());
                     }
                     Slot::Separator => {}
                 }
@@ -743,16 +823,23 @@ impl Atelier {
             ));
         }
         let name = i18n::tr(language, label);
-        let (response, open) = named_cell(ui, self.prefs.tool_names, name, |ui| {
-            if single {
-                (
-                    icons::icon_only(ui, icon, TOOL_PX, in_use.is_some(), &tip),
-                    false,
-                )
-            } else {
-                icons::flyout_button(ui, icon, TOOL_PX, in_use.is_some(), &tip)
-            }
-        });
+        let (response, open) = named_cell(
+            ui,
+            self.prefs.tool_names,
+            name,
+            &keys,
+            in_use.is_some(),
+            |ui| {
+                if single {
+                    (
+                        icons::icon_only(ui, icon, TOOL_PX, in_use.is_some(), &tip),
+                        false,
+                    )
+                } else {
+                    icons::flyout_button(ui, icon, TOOL_PX, in_use.is_some(), &tip)
+                }
+            },
+        );
         if !single {
             self.smoke_target(
                 &format!("flyout_{}", group.id),
@@ -969,5 +1056,54 @@ mod tests {
         }
         // Named tools are wider, so fewer fit in the same width.
         assert!(fitting_slots(TOOLS_2D, 400., true) < fitting_slots(TOOLS_2D, 400., false));
+    }
+
+    #[test]
+    fn the_active_tool_strip_lists_real_keys_in_both_languages() {
+        // Drawing a contour: Enter and Esc only once there is something to close or cancel.
+        let idle: Vec<_> = tool_modifiers(Tool::Draw, false)
+            .into_iter()
+            .map(|(k, _)| k)
+            .collect();
+        let drawing: Vec<_> = tool_modifiers(Tool::Draw, true)
+            .into_iter()
+            .map(|(k, _)| k)
+            .collect();
+        assert!(!idle.contains(&"Enter") && !idle.contains(&"Esc"));
+        assert!(drawing.contains(&"Enter") && drawing.contains(&"Esc"));
+        assert_eq!(
+            tool_modifiers(Tool::InternalLine, true)
+                .iter()
+                .find(|(k, _)| *k == "Enter")
+                .map(|(_, t)| *t),
+            Some("finish")
+        );
+        assert!(
+            tool_modifiers(Tool::Edit, false)
+                .iter()
+                .any(|(k, _)| *k == "Del")
+        );
+        assert!(tool_modifiers(Tool::Sew, false).is_empty());
+        for tool in [
+            Tool::Draw,
+            Tool::InternalLine,
+            Tool::Rectangle,
+            Tool::Ellipse,
+            Tool::Edit,
+        ] {
+            for drafting in [false, true] {
+                for (key, text) in tool_modifiers(tool, drafting) {
+                    assert!(
+                        i18n::tr(i18n::Language::Spanish, text) != text || text == "10 mm",
+                        "no Spanish for {text}"
+                    );
+                    // Every key has a name on every platform.
+                    assert!(!modifier_key(key, true).is_empty());
+                    assert_eq!(modifier_key(key, false), key);
+                }
+            }
+        }
+        assert_eq!(modifier_key("Shift", true), "⇧");
+        assert_eq!(modifier_key("Ctrl", true), "⌘");
     }
 }

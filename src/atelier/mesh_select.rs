@@ -54,6 +54,36 @@ enum Combine {
     Remove,
 }
 
+/// Returns whether the 3D selection brush owns `[`/`]` key presses instead of the 2D board.
+fn brush_owns_brackets(
+    mode: super::layout::ViewMode,
+    board_rect: Option<egui::Rect>,
+    ctx: &egui::Context,
+) -> bool {
+    let pointer_in_board = board_rect
+        .zip(ctx.input(|i| i.pointer.hover_pos()))
+        .is_some_and(|(rect, pos)| rect.contains(pos));
+    mode != super::layout::ViewMode::Patterns
+        && !pointer_in_board
+        && !ctx.egui_wants_keyboard_input()
+}
+
+fn consume_brush_brackets(
+    mode: super::layout::ViewMode,
+    board_rect: Option<egui::Rect>,
+    ctx: &egui::Context,
+) -> (bool, bool) {
+    if !brush_owns_brackets(mode, board_rect, ctx) {
+        return (false, false);
+    }
+    ctx.input_mut(|i| {
+        (
+            i.consume_key(egui::Modifiers::NONE, egui::Key::OpenBracket),
+            i.consume_key(egui::Modifiers::NONE, egui::Key::CloseBracket),
+        )
+    })
+}
+
 impl Atelier {
     pub(super) fn start_mesh_select(&mut self, shape: SelectShape) {
         let tool = &mut self.authoring.mesh_select;
@@ -119,12 +149,11 @@ impl Atelier {
         };
         match shape {
             SelectShape::Brush => {
-                let (smaller, larger) = response.ctx.input(|i| {
-                    (
-                        i.key_pressed(egui::Key::OpenBracket),
-                        i.key_pressed(egui::Key::CloseBracket),
-                    )
-                });
+                let (smaller, larger) = consume_brush_brackets(
+                    self.prefs.workspace.mode,
+                    self.authoring.selection.board_rect,
+                    &response.ctx,
+                );
                 let tool = &mut self.authoring.mesh_select;
                 if smaller {
                     tool.brush_px =
@@ -410,5 +439,91 @@ impl Atelier {
         if !open {
             self.authoring.mesh_select.shape = None;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn brush_brackets_yield_to_2d_board_in_split_view() {
+        let board = egui::Rect::from_min_max(egui::pos2(500., 0.), egui::pos2(900., 600.));
+        let press = |pos: Option<egui::Pos2>, key: egui::Key| {
+            let mut events = Vec::new();
+            if let Some(p) = pos {
+                events.push(egui::Event::PointerMoved(p));
+            }
+            events.push(egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            });
+            events
+        };
+
+        // Hovering inside 2D board in Split view: 3D brush leaves `[` unconsumed for 2D rotate.
+        let ctx = egui::Context::default();
+        let mut got = (false, false);
+        let mut still_pressed = false;
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                events: press(Some(egui::pos2(650., 200.)), egui::Key::OpenBracket),
+                ..Default::default()
+            },
+            |_| {
+                got = consume_brush_brackets(
+                    super::super::layout::ViewMode::Split,
+                    Some(board),
+                    &ctx,
+                );
+                still_pressed = ctx.input(|i| i.key_pressed(egui::Key::OpenBracket));
+            },
+        );
+        output.textures_delta.clear();
+        assert_eq!(got, (false, false));
+        assert!(still_pressed);
+
+        // Hovering in 3D view in Split view: 3D brush consumes `]` cleanly.
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                events: press(Some(egui::pos2(200., 200.)), egui::Key::CloseBracket),
+                ..Default::default()
+            },
+            |_| {
+                got = consume_brush_brackets(
+                    super::super::layout::ViewMode::Split,
+                    Some(board),
+                    &ctx,
+                );
+                still_pressed = ctx.input(|i| i.key_pressed(egui::Key::CloseBracket));
+            },
+        );
+        output.textures_delta.clear();
+        assert_eq!(got, (false, true));
+        assert!(!still_pressed);
+
+        // Patterns-only mode never consumes `[` or `]`.
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                events: press(None, egui::Key::OpenBracket),
+                ..Default::default()
+            },
+            |_| {
+                got = consume_brush_brackets(
+                    super::super::layout::ViewMode::Patterns,
+                    Some(board),
+                    &ctx,
+                );
+                still_pressed = ctx.input(|i| i.key_pressed(egui::Key::OpenBracket));
+            },
+        );
+        output.textures_delta.clear();
+        assert_eq!(got, (false, false));
+        assert!(still_pressed);
     }
 }

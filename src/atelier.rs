@@ -251,6 +251,41 @@ pub struct DocumentFiles {
     /// Open the Home screen over the document, unless the preferences say not to.
     pub home: bool,
 }
+/// Target startup window geometry `(inner_size, outer_position)` in logical points on a monitor
+/// of `monitor_size` at `monitor_origin`, keeping ~90% of the usable work area, capped at
+/// `1500 × 940` and centered within the monitor bounds.
+fn startup_window_geometry(
+    monitor_origin: [f32; 2],
+    monitor_size: [f32; 2],
+    titlebar_h: f32,
+    macos: bool,
+) -> ([f32; 2], [f32; 2]) {
+    let mw = monitor_size[0].max(320.);
+    let mh = monitor_size[1].max(240.);
+    let titlebar = titlebar_h.clamp(0., 64.);
+    let (raw_top, raw_bottom) = if macos { (34., 52.) } else { (0., 48.) };
+    let scale_inset = ((mh - 240.) / 560.).clamp(0.4, 1.);
+    let top_inset = raw_top * scale_inset;
+    let bottom_inset = raw_bottom * scale_inset;
+    let work_w = mw;
+    let work_h = (mh - top_inset - bottom_inset).max(mh * 0.80);
+
+    let max_inner_w = (work_w - 16.).max(320.).min(mw);
+    let max_inner_h = (work_h - titlebar).max(200.).min((mh - titlebar).max(200.));
+    let inner_w = (work_w * 0.90)
+        .min(1500.)
+        .clamp(1040_f32.min(max_inner_w), max_inner_w);
+    let inner_h = ((work_h * 0.90) - titlebar)
+        .min(940.)
+        .clamp(640_f32.min(max_inner_h), max_inner_h);
+
+    let outer_w = inner_w;
+    let outer_h = inner_h + titlebar;
+    let pos_x = monitor_origin[0] + ((work_w - outer_w) * 0.5).max(0.);
+    let pos_y = monitor_origin[1] + top_inset + ((work_h - outer_h) * 0.5).max(0.);
+    ([inner_w, inner_h], [pos_x, pos_y])
+}
+
 pub fn run(
     project: FittingProject,
     scene: FittingScene,
@@ -270,7 +305,7 @@ pub fn run(
         .and_then(|v| {
             let (w, h) = v.split_once('x')?;
             let (w, h) = (w.parse::<u32>().ok()?, h.parse::<u32>().ok()?);
-            ((1100..=3840).contains(&w) && (700..=2160).contains(&h))
+            ((1040..=3840).contains(&w) && (640..=2160).contains(&h))
                 .then_some([w as f32, h as f32])
         });
     // macOS shows this as the running app's Dock icon, so it carries Apple's grid margin there;
@@ -294,18 +329,18 @@ pub fn run(
     let options = eframe::NativeOptions {
         wgpu_options,
         renderer: eframe::Renderer::Wgpu,
+        centered: true,
         viewport: egui::ViewportBuilder::default()
             .with_icon(icon)
             // Wayland's app_id (X11's WM_CLASS): the name of the installed .desktop entry, so
             // launchers and docks match the window to its icon. It defaults to the title.
             .with_app_id("io.github.opopina.fashioncraft")
-            // A size that fits a 13-inch laptop's screen (1440 × 900 points) with its menu bar
-            // and title bar; eframe also clamps it to the monitor;
-            // a demo opens at the size it records at, 16:9.
+            // Spacious centered startup fallback; adjusted to ~90% of the active monitor's
+            // work area (up to 1500 × 940) once the display bounds arrive on the first frame.
             .with_inner_size(
                 smoke_size
                     .or_else(demo::window_size)
-                    .unwrap_or([1440., 840.]),
+                    .unwrap_or([1360., 820.]),
             )
             // A demo stays in front: macOS stops drawing a covered window, which would stall it.
             .with_window_level(if demo::window_size().is_some() {
@@ -313,7 +348,7 @@ pub fn run(
             } else {
                 egui::WindowLevel::Normal
             })
-            .with_min_inner_size([1100., 700.]),
+            .with_min_inner_size([1040., 640.]),
         ..Default::default()
     };
     eframe::run_native(
@@ -447,6 +482,7 @@ pub fn run(
                 grab_radius_px: 30.,
                 grab_strength: 1.,
                 drag_plane: None,
+                alt_orbit_3d: false,
                 smoke: smoke || drag_test || perf_test || authoring_test,
                 perf: perf_test.then(perf::PerfRun::new),
                 drag_test,
@@ -562,6 +598,7 @@ struct Atelier {
     grab_radius_px: f32,
     grab_strength: f64,
     drag_plane: Option<(glam::DVec3, glam::DVec3)>,
+    alt_orbit_3d: bool,
     smoke: bool,
     frames: u32,
     drag_test: bool,
@@ -1660,6 +1697,344 @@ impl Atelier {
         }
     }
 }
+struct ToolbarState {
+    language: i18n::Language,
+    keymap: keymap::KeymapName,
+    playing: bool,
+    sew_ready: bool,
+    animation: bool,
+    undo_available: bool,
+    redo_available: bool,
+    can_open_palette: bool,
+}
+
+struct ToolbarRects {
+    bottom: f32,
+    #[cfg_attr(not(test), allow(dead_code))]
+    brand_end_x: f32,
+    play: egui::Rect,
+    export: egui::Rect,
+    assistant: egui::Rect,
+    #[cfg_attr(not(test), allow(dead_code))]
+    search: Option<egui::Rect>,
+}
+
+enum ToolbarAction {
+    ToggleAnimation,
+    Run(commands::CommandId),
+    OpenPalette,
+}
+
+fn show_toolbar(
+    ui: &mut egui::Ui,
+    state: ToolbarState,
+    assistant_btn: impl FnOnce(&mut egui::Ui, bool) -> egui::Response,
+) -> (ToolbarRects, Option<ToolbarAction>) {
+    let mut action = None;
+    let mut rects = None;
+    let toolbar = egui::Panel::top("toolbar").show(ui, |ui| {
+        ui.horizontal(|ui| {
+            let brand = ui.label(
+                egui::RichText::new("FASHIONCRAFT")
+                    .size(15.)
+                    .family(workspace::display_or_body(ui))
+                    .extra_letter_spacing(0.5)
+                    .color(workspace::app_ink(ui.visuals())),
+            );
+            let alpha = ui
+                .label(
+                    egui::RichText::new("ALPHA")
+                        .small()
+                        .extra_letter_spacing(1.)
+                        .color(ui.visuals().warn_fg_color),
+                )
+                .on_hover_text("Early alpha · built on ClothCraft by erythrofr and contributors");
+            let language = state.language;
+            let compact = ui.ctx().content_rect().width() < 1140.;
+            ui.add_space(12.);
+            // Design or Animation, as cloth tools switch between the two ways of working.
+            let mode = ui.scope(|ui| {
+                if workspace::mode_switch(
+                    ui,
+                    state.animation,
+                    [i18n::tr(language, "Design"), i18n::tr(language, "Animation")],
+                )
+                .is_some()
+                {
+                    action = Some(ToolbarAction::ToggleAnimation);
+                }
+            });
+            let brand_end_x = brand.rect.right().max(alpha.rect.right()).max(mode.response.rect.right());
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let play_label = i18n::tr(
+                    language,
+                    if state.playing {
+                        "⏸ Pause"
+                    } else if state.sew_ready {
+                        "▶ Sew and simulate"
+                    } else {
+                        "▶ Simulate"
+                    },
+                );
+                // The one primary action of the bar: filled with FashionCraft's colour.
+                let play_text = if compact {
+                    if state.playing {
+                        workspace::symbols::PAUSE
+                    } else {
+                        workspace::symbols::PLAY
+                    }
+                } else {
+                    play_label
+                };
+                let play_ink = if ui.visuals().dark_mode {
+                    Color32::from_rgb(0x1b, 0x1b, 0x1f)
+                } else {
+                    Color32::WHITE
+                };
+                let play = ui
+                    .add(
+                        egui::Button::new(egui::RichText::new(play_text).strong().color(play_ink))
+                            .fill(workspace::accent(ui.visuals()))
+                            .stroke(Stroke::NONE)
+                            .min_size(Vec2::new(0., 26.)),
+                    )
+                    .on_hover_text(format!("{play_label} · {}", i18n::tr(language, "Space")));
+                if play.clicked() {
+                    action = Some(ToolbarAction::Run(commands::CommandId::ToggleSimulation));
+                }
+                let export_label = i18n::tr(language, "Export");
+                let export_button = ui
+                    .add(
+                        egui::Button::new(if compact {
+                            workspace::symbols::EXPORT
+                        } else {
+                            export_label
+                        })
+                        .min_size(Vec2::new(0., 26.)),
+                    )
+                    .on_hover_text(format!(
+                        "{export_label}: {}",
+                        i18n::tr(
+                            language,
+                            "Saves the JSON project, the patterns, the OBJ garment and the previews into the session folder."
+                        )
+                    ));
+                if export_button.clicked() {
+                    action = Some(ToolbarAction::Run(commands::CommandId::ExportSession));
+                }
+                for (id, available, icon, tip) in [
+                    (
+                        commands::CommandId::Redo,
+                        state.redo_available,
+                        icons::Icon::Redo,
+                        "Redo",
+                    ),
+                    (
+                        commands::CommandId::Undo,
+                        state.undo_available,
+                        icons::Icon::Undo,
+                        "Undo",
+                    ),
+                ] {
+                    let keys = keymap::effective_label(state.keymap, id)
+                        .map(|k| format!(" · {}", keymap::shown(&k)))
+                        .unwrap_or_default();
+                    let clicked = ui
+                        .add_enabled_ui(available, |ui| {
+                            icons::icon_only(
+                                ui,
+                                icon,
+                                26.,
+                                false,
+                                &format!("{}{keys}", i18n::tr(language, tip)),
+                            )
+                        })
+                        .inner
+                        .clicked();
+                    if clicked {
+                        action = Some(ToolbarAction::Run(id));
+                    }
+                }
+                ui.add(egui::Separator::default().vertical().spacing(6.));
+                let assistant = assistant_btn(ui, compact);
+                if assistant.clicked() {
+                    action = Some(ToolbarAction::Run(commands::CommandId::ToggleAssistant));
+                }
+                // The command search sits in the middle of the room left between them, and
+                // only when there is room so right-hand action buttons never clip.
+                let mut search_rect = None;
+                let room = ui.available_width();
+                if room >= 156. {
+                    let search = (room - 16.).clamp(140., 340.);
+                    ui.add_space(((room - search) * 0.5).max(8.));
+                    let inner = ui.allocate_ui(Vec2::new(search, 26.), |ui| {
+                        command_palette::launch_button(
+                            ui,
+                            state.can_open_palette,
+                            i18n::tr(language, "Search commands"),
+                            language,
+                        )
+                    });
+                    search_rect = Some(inner.response.rect);
+                    if inner.inner {
+                        action = Some(ToolbarAction::OpenPalette);
+                    }
+                }
+                rects = Some((brand_end_x, play.rect, export_button.rect, assistant.rect, search_rect));
+            });
+        });
+    });
+    let (brand_end_x, play, export, assistant, search) = rects.unwrap();
+    (
+        ToolbarRects {
+            bottom: toolbar.response.rect.bottom(),
+            brand_end_x,
+            play,
+            export,
+            assistant,
+            search,
+        },
+        action,
+    )
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+struct StatusBarRects {
+    panel: egui::Rect,
+    version: egui::Rect,
+}
+
+struct StatusBarState<'a> {
+    language: i18n::Language,
+    playing: bool,
+    time_s: f64,
+    dt_s: f64,
+    speed: Option<f64>,
+    gpu: bool,
+    status: &'a str,
+}
+
+fn show_status_bar(
+    ui: &mut egui::Ui,
+    state: StatusBarState<'_>,
+    view_mode: &mut layout::ViewMode,
+) -> StatusBarRects {
+    let StatusBarState {
+        language,
+        playing,
+        time_s,
+        dt_s,
+        speed,
+        gpu,
+        status,
+    } = state;
+    let mut version_rect = egui::Rect::NOTHING;
+    let panel = egui::Panel::bottom("status").show(ui, |ui| {
+        ui.horizontal(|ui| {
+            // The state as a dot (green at rest, fuchsia while simulating) and a word.
+            let (dot_rect, _) = ui.allocate_exact_size(Vec2::splat(10.), egui::Sense::hover());
+            ui.painter().circle_filled(
+                dot_rect.center(),
+                3.5,
+                if playing {
+                    workspace::accent(ui.visuals())
+                } else {
+                    Color32::from_rgb(0x57, 0xab, 0x5a)
+                },
+            );
+            ui.add_space(2.);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let version = ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(format!("FashionCraft {}", env!("CARGO_PKG_VERSION")))
+                            .small()
+                            .weak(),
+                    )
+                    .wrap_mode(egui::TextWrapMode::Extend)
+                    .selectable(false),
+                );
+                version_rect = version.rect;
+                ui.add_space(6.);
+                // The views: split, 3D only, 2D only, as icons.
+                for (icon, hint, mode) in [
+                    (icons::Icon::Sheet, "2D only", layout::ViewMode::Patterns),
+                    (icons::Icon::ViewIso, "3D only", layout::ViewMode::Garment),
+                    (icons::Icon::SplitView, "Split view", layout::ViewMode::Split),
+                ] {
+                    if icons::icon_only(
+                        ui,
+                        icon,
+                        22.,
+                        *view_mode == mode,
+                        i18n::tr(language, hint),
+                    )
+                    .clicked()
+                    {
+                        *view_mode = mode;
+                    }
+                }
+                if let Some(speed) = speed {
+                    ui.add_space(8.);
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(format!(
+                                "{:.0} steps/s · {:.2}×",
+                                speed / dt_s,
+                                speed
+                            ))
+                            .small()
+                            .color(if speed >= 0.95 {
+                                ui.visuals().weak_text_color()
+                            } else {
+                                ui.visuals().warn_fg_color
+                            }),
+                        )
+                        .wrap_mode(egui::TextWrapMode::Extend)
+                        .selectable(false),
+                    )
+                    .on_hover_text(
+                        "Actual physical time advanced per wall-clock second. Independent of render FPS.",
+                    );
+                }
+                // Simulated time and where the solver runs, at rest as while simulating.
+                ui.add_space(8.);
+                let time = format!("{time_s:.2}");
+                let time = if language == i18n::Language::Spanish {
+                    time.replace('.', ",")
+                } else {
+                    time
+                };
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(format!(
+                            "{} {time} s · {}",
+                            i18n::tr(language, "Time"),
+                            if gpu { "GPU" } else { "CPU" }
+                        ))
+                        .small()
+                        .weak(),
+                    )
+                    .wrap_mode(egui::TextWrapMode::Extend)
+                    .selectable(false),
+                )
+                .on_hover_text(i18n::tr(
+                    language,
+                    "Simulated time, and whether the solver runs on the graphics card or the processor",
+                ));
+                let status = i18n::status(language, status);
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add(egui::Label::new(status.as_ref()).truncate())
+                        .on_hover_text(status.as_ref());
+                });
+            });
+        });
+    });
+    StatusBarRects {
+        panel: panel.response.rect,
+        version: version_rect,
+    }
+}
+
 impl eframe::App for Atelier {
     /// Runs before every `ui`, and also while the window is minimised or covered (macOS draws
     /// no frames then), so an AI agent's calls are answered either way.
@@ -1723,23 +2098,50 @@ impl eframe::App for Atelier {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.begin_demo_frame(&ctx);
-        // A window larger than its screen (a 1280 × 800 laptop, say) starts maximized, so nothing
-        // is off screen or under the taskbar: eframe only clamps it to the monitor's full size. A
-        // demo or a smoke run keeps the size it asked for.
+        // Size and center the startup window inside ~90% of the active monitor's work area
+        // (capped at 1500 × 940) so it never starts cramped or overflows under the taskbar/dock.
+        // A demo or smoke run keeps the exact size it asked for.
         if !self.window_checked {
-            let (monitor, outer) =
-                ctx.input(|i| (i.viewport().monitor_size, i.viewport().outer_rect));
-            if let (Some(monitor), Some(outer)) = (monitor, outer) {
+            let (monitor, outer, inner) = ctx.input(|i| {
+                (
+                    i.viewport().monitor_size,
+                    i.viewport().outer_rect,
+                    i.viewport().inner_rect,
+                )
+            });
+            if let Some(monitor) = monitor {
                 self.window_checked = true;
                 let fixed_size = self.demo.is_some()
                     || self.smoke
                     || self.drag_test
                     || self.perf.is_some()
                     || self.authoring_smoke.is_some();
-                if !fixed_size
-                    && (outer.width() > monitor.x - 16. || outer.height() > monitor.y - 64.)
-                {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+                if !fixed_size {
+                    let titlebar_h = outer
+                        .zip(inner)
+                        .map(|(o, i)| (o.height() - i.height()).clamp(0., 64.))
+                        .unwrap_or(28.);
+                    let (target_size, target_pos) = startup_window_geometry(
+                        [0., 0.],
+                        [monitor.x, monitor.y],
+                        titlebar_h,
+                        cfg!(target_os = "macos"),
+                    );
+                    ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(target_size.into()));
+                    if let Some(outer) = outer {
+                        let offset = if outer.min.x >= -8.
+                            && outer.max.x <= monitor.x + 8.
+                            && outer.min.y >= -8.
+                            && outer.max.y <= monitor.y + 8.
+                        {
+                            Vec2::ZERO
+                        } else {
+                            outer.center() - egui::pos2(monitor.x * 0.5, monitor.y * 0.5)
+                        };
+                        ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(
+                            egui::pos2(target_pos[0], target_pos[1]) + offset,
+                        ));
+                    }
                 }
             }
         }
@@ -1801,6 +2203,7 @@ impl eframe::App for Atelier {
         let palette_blocked = self.palette.open || profiles_blocked;
         let context = self.command_context();
         self.palette.language = self.prefs.language;
+        self.palette.keymap = self.prefs.keymap;
         if let Some(command) = self.palette.show(&ctx, context) {
             self.invoke_command(command, &ctx);
         }
@@ -1820,160 +2223,68 @@ impl eframe::App for Atelier {
             self.quick_actions(&ctx);
             self.sewing_context(&ctx);
             self.clipboard_shortcuts(&ctx);
+            self.history_shortcuts(&ctx);
+            if !self.authoring.radial.blocked && !self.quick.blocked {
+                if ctx.input(|i| i.key_pressed(egui::Key::Space))
+                    && !ctx.egui_wants_keyboard_input()
+                {
+                    self.invoke_command(commands::CommandId::ToggleSimulation, &ctx);
+                }
+                self.garment_display_shortcuts(&ctx);
+                self.camera_shortcuts(&ctx);
+            }
         }
         self.frames += 1;
         self.authoring.hover_edge = None;
         self.take_simulation_result();
-        if !self.authoring.radial.blocked
-            && !self.quick.blocked
-            && ctx.input(|i| i.key_pressed(egui::Key::Space))
-            && !ctx.egui_wants_keyboard_input()
-        {
-            self.invoke_command(commands::CommandId::ToggleSimulation, &ctx);
-        }
-        if !self.authoring.radial.blocked && !self.quick.blocked {
-            self.garment_display_shortcuts(&ctx);
-            self.camera_shortcuts(&ctx);
-        }
         self.run_native_menu(&ctx, palette_blocked);
-        let toolbar = egui::Panel::top("toolbar").show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(
-                    egui::RichText::new("FASHIONCRAFT")
-                        .size(15.)
-                        .family(workspace::display_or_body(ui))
-                        .extra_letter_spacing(0.5)
-                        .color(workspace::app_ink(ui.visuals())),
-                );
-                ui.label(
-                    egui::RichText::new("ALPHA")
-                        .small()
-                        .extra_letter_spacing(1.)
-                        .color(ui.visuals().warn_fg_color),
-                )
-                .on_hover_text("Early alpha · built on ClothCraft by erythrofr and contributors");
-                let language = self.prefs.language;
-                // In a narrow window (a laptop screen) these buttons shrink to their symbols,
-                // so that every menu of the bar still fits. With the menus in macOS's menu bar
-                // they have the room.
-                let compact = self.native_menu.is_none() && ctx.content_rect().width() < 1560.;
-                ui.add_space(14.);
-                // Design or Animation, as cloth tools switch between the two ways of working.
-                let animation = self.authoring.animation.open;
-                if workspace::mode_switch(
-                    ui,
-                    animation,
-                    [i18n::tr(language, "Design"), i18n::tr(language, "Animation")],
-                )
-                .is_some()
-                {
-                    self.invoke_command(commands::CommandId::OpenAnimation, &ctx);
-                }
-                if self.native_menu.is_none() {
-                    ui.separator();
-                    ui.scope(|ui| {
-                        workspace::menu_bar_style(ui);
-                        self.menu_bar(ui, &ctx, can_open_palette);
-                    });
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let play_label = i18n::tr(
-                        language,
-                        if self.playing {
-                            "⏸ Pause"
-                        } else if self.authoring.ends.len() == 2 && !self.authoring.sewing.chain_mode {
-                            "▶ Sew and simulate"
-                        } else {
-                            "▶ Simulate"
-                        },
-                    );
-                    // The one primary action of the bar: filled with FashionCraft's colour.
-                    let play_text = if compact {
-                        if self.playing { workspace::symbols::PAUSE } else { workspace::symbols::PLAY }
-                    } else {
-                        play_label
-                    };
-                    let play = ui
-                        .add(
-                            egui::Button::new(
-                                egui::RichText::new(play_text)
-                                    .strong()
-                                    .color(Color32::from_rgb(0x1b, 0x1b, 0x1f)),
-                            )
-                            .fill(workspace::accent(ui.visuals()))
-                            .stroke(Stroke::NONE)
-                            .min_size(Vec2::new(0., 26.)),
-                        )
-                        .on_hover_text(format!("{play_label} · {}", i18n::tr(language, "Space")));
-                    demo::mark(&ctx, "toolbar.simulate", play.rect);
-                    self.smoke_target("simulate", play.rect.center());
-                    if play.clicked() {
-                        self.invoke_command(commands::CommandId::ToggleSimulation, &ctx);
-                    }
-                    let export_label = i18n::tr(language, "Export");
-                    let export_button = ui
-                        .add(
-                            egui::Button::new(if compact { workspace::symbols::EXPORT } else { export_label })
-                                .min_size(Vec2::new(0., 26.)),
-                        )
-                        .on_hover_text(format!(
-                            "{export_label}: {}",
-                            i18n::tr(language, "Saves the JSON project, the patterns, the OBJ garment and the previews into the session folder.")
-                        ));
-                    self.smoke_target("export", export_button.rect.center());
-                    if export_button.clicked() {
-                        self.invoke_command(commands::CommandId::ExportSession, &ctx);
-                    }
-                    for (id, icon, tip) in [
-                        (commands::CommandId::Redo, icons::Icon::Redo, "Redo"),
-                        (commands::CommandId::Undo, icons::Icon::Undo, "Undo"),
-                    ] {
-                        let available = commands::availability(id, self.command_context()).is_ok();
-                        let keys = keymap::label(self.prefs.keymap, id)
-                            .or_else(|| id.descriptor().shortcut.map(String::from))
-                            .map(|k| format!(" · {}", keymap::shown(&k)))
-                            .unwrap_or_default();
-                        let clicked = ui
-                            .add_enabled_ui(available, |ui| {
-                                icons::icon_only(
-                                    ui,
-                                    icon,
-                                    26.,
-                                    false,
-                                    &format!("{}{keys}", i18n::tr(language, tip)),
-                                )
-                            })
-                            .inner
-                            .clicked();
-                        if clicked {
-                            self.invoke_command(id, &ctx);
-                        }
-                    }
-                    ui.add(egui::Separator::default().vertical().spacing(6.));
-                    let assistant = self.assistant_toolbar_button(ui, compact);
-                    demo::mark(&ctx, "toolbar.assistant", assistant.rect);
-                    if assistant.clicked() {
-                        self.invoke_command(commands::CommandId::ToggleAssistant, &ctx);
-                    }
-                    // The command search sits in the middle of the room left between them, and
-                    // only when there is room: in a narrow window it would cover the menus.
-                    let search = ui.available_width().clamp(120., 340.);
-                    ui.add_space(((ui.available_width() - search) / 2.).max(8.));
-                    if ui.available_width() >= 128.
-                        && command_palette::launch_button(
-                        ui,
-                        can_open_palette,
-                        i18n::tr(language, "Search commands"),
-                        language,
-                    ) {
-                        self.palette.begin();
-                    }
+        if self.native_menu.is_none() {
+            egui::Panel::top("menubar").show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    workspace::menu_bar_style(ui);
+                    self.menu_bar(ui, &ctx, can_open_palette);
                 });
             });
-        });
+        }
+        let ctx_menu = ctx.clone();
+        let undo_available =
+            commands::availability(commands::CommandId::Undo, self.command_context()).is_ok();
+        let redo_available =
+            commands::availability(commands::CommandId::Redo, self.command_context()).is_ok();
+        let sew_ready = self.authoring.ends.len() == 2 && !self.authoring.sewing.chain_mode;
+        let language = self.prefs.language;
+        let (toolbar_rects, toolbar_action) = show_toolbar(
+            ui,
+            ToolbarState {
+                language,
+                keymap: self.prefs.keymap,
+                playing: self.playing,
+                sew_ready,
+                animation: self.authoring.animation.open,
+                undo_available,
+                redo_available,
+                can_open_palette,
+            },
+            |ui, compact| self.assistant_toolbar_button(ui, compact),
+        );
+        demo::mark(&ctx, "toolbar.simulate", toolbar_rects.play);
+        self.smoke_target("simulate", toolbar_rects.play.center());
+        self.smoke_target("export", toolbar_rects.export.center());
+        demo::mark(&ctx, "toolbar.assistant", toolbar_rects.assistant);
+        match toolbar_action {
+            Some(ToolbarAction::ToggleAnimation) => {
+                self.invoke_command(commands::CommandId::OpenAnimation, &ctx_menu);
+            }
+            Some(ToolbarAction::Run(id)) => {
+                self.invoke_command(id, &ctx_menu);
+            }
+            Some(ToolbarAction::OpenPalette) => {
+                self.palette.begin();
+            }
+            None => {}
+        }
         // Where the toolbar ends: windows such as the Assistant open below it.
-        let toolbar_bottom = toolbar.response.rect.bottom();
-        ctx.data_mut(|d| d.insert_temp(egui::Id::new(TOOLBAR_BOTTOM), toolbar_bottom));
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new(TOOLBAR_BOTTOM), toolbar_rects.bottom));
         self.animation_tick(&ctx);
         let mut changed = false;
         if !palette_blocked {
@@ -2015,93 +2326,25 @@ impl eframe::App for Atelier {
             // taking effect, which is a stored value pretending to be live.
             self.authoring.board.snap_mm = self.prefs.snap_mm;
         }
-        egui::Panel::bottom("status").show(ui, |ui| {
-            self.cadence.update(std::time::Instant::now(), self.scene.state.time, self.generation, self.playing && !self.resting());
-            ui.horizontal(|ui| {
-                let ui_lang = self.prefs.language;
-                // The state as a dot (green at rest, fuchsia while simulating) and a word.
-                let (dot_rect, _) = ui.allocate_exact_size(Vec2::splat(10.), egui::Sense::hover());
-                ui.painter().circle_filled(
-                    dot_rect.center(),
-                    3.5,
-                    if self.playing {
-                        workspace::accent(ui.visuals())
-                    } else {
-                        Color32::from_rgb(0x57, 0xab, 0x5a)
-                    },
-                );
-                ui.add_space(2.);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(
-                        egui::RichText::new(format!("FashionCraft {}", env!("CARGO_PKG_VERSION")))
-                            .small()
-                            .weak(),
-                    );
-                    ui.add_space(6.);
-                    // The views: split, 3D only, 2D only, as icons.
-                    for (icon, hint, mode) in [
-                        (icons::Icon::Sheet, "2D only", layout::ViewMode::Patterns),
-                        (icons::Icon::ViewIso, "3D only", layout::ViewMode::Garment),
-                        (icons::Icon::SplitView, "Split view", layout::ViewMode::Split),
-                    ] {
-                        if icons::icon_only(
-                            ui,
-                            icon,
-                            22.,
-                            self.prefs.workspace.mode == mode,
-                            i18n::tr(ui_lang, hint),
-                        )
-                        .clicked()
-                        {
-                            self.prefs.workspace.mode = mode;
-                        }
-                    }
-                    if let Some(speed) = self.cadence.speed {
-                        ui.add_space(8.);
-                        ui.label(
-                            egui::RichText::new(format!(
-                                "{:.0} steps/s · {:.2}×",
-                                speed / self.settings.dt,
-                                speed
-                            ))
-                            .small()
-                            .color(if speed >= 0.95 {
-                                ui.visuals().weak_text_color()
-                            } else {
-                                Color32::GOLD
-                            }),
-                        )
-                        .on_hover_text("Actual physical time advanced per wall-clock second. Independent of render FPS.");
-                    }
-                    // Simulated time and where the solver runs, at rest as while simulating.
-                    ui.add_space(8.);
-                    let time = format!("{:.2}", self.scene.state.time);
-                    let time = if ui_lang == i18n::Language::Spanish {
-                        time.replace('.', ",")
-                    } else {
-                        time
-                    };
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "{} {time} s · {}",
-                            i18n::tr(ui_lang, "Time"),
-                            if self.gpu { "GPU" } else { "CPU" }
-                        ))
-                        .small()
-                        .weak(),
-                    )
-                    .on_hover_text(i18n::tr(
-                        ui_lang,
-                        "Simulated time, and whether the solver runs on the graphics card or the processor",
-                    ));
-                    let status = i18n::status(ui_lang, &self.status);
-                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        ui.add(egui::Label::new(status.as_ref()).truncate())
-                        .on_hover_text(status.as_ref());
-                    });
-                });
-            });
-        });
+        self.cadence.update(
+            std::time::Instant::now(),
+            self.scene.state.time,
+            self.generation,
+            self.playing && !self.resting(),
+        );
+        show_status_bar(
+            ui,
+            StatusBarState {
+                language: self.prefs.language,
+                playing: self.playing,
+                time_s: self.scene.state.time,
+                dt_s: self.settings.dt,
+                speed: self.cadence.speed,
+                gpu: self.gpu,
+                status: &self.status,
+            },
+            &mut self.prefs.workspace.mode,
+        );
         if self.authoring.animation.open {
             egui::Panel::bottom("animation").show(ui, |ui| self.animation_timeline(ui));
         }
@@ -2314,5 +2557,135 @@ mod command_action_tests {
         );
         assert_eq!(serde_json::to_vec(&scene.state).unwrap(), state_before);
         assert_eq!(serde_json::to_vec(&project).unwrap(), project_before);
+    }
+
+    #[test]
+    fn startup_window_geometry_fits_and_centers_across_monitors() {
+        for macos in [true, false] {
+            for (origin, monitor) in [
+                ([0., 0.], [1024., 768.]),
+                ([0., 0.], [1280., 800.]),
+                ([0., 0.], [1440., 900.]),
+                ([0., 0.], [1512., 982.]),
+                ([1440., 0.], [1728., 1117.]),
+                ([0., 0.], [1920., 1080.]),
+                ([-2560., 0.], [2560., 1440.]),
+                ([0., 0.], [3840., 2160.]),
+            ] {
+                let titlebar = 28.;
+                let (size, pos) = startup_window_geometry(origin, monitor, titlebar, macos);
+                assert!(size[0] <= 1500. + 0.01, "{monitor:?} width={}", size[0]);
+                assert!(size[1] <= 940. + 0.01, "{monitor:?} height={}", size[1]);
+                assert!(pos[0] >= origin[0] - 0.01);
+                assert!(pos[1] >= origin[1] - 0.01);
+                assert!(pos[0] + size[0] <= origin[0] + monitor[0] + 0.01);
+                assert!(pos[1] + size[1] + titlebar <= origin[1] + monitor[1] + 0.01);
+                if monitor[0] >= 1280. {
+                    let expected_w = (monitor[0] * 0.90).min(1500.);
+                    assert!(
+                        (size[0] - expected_w).abs() < 1.,
+                        "{monitor:?}: {} vs {expected_w}",
+                        size[0]
+                    );
+                }
+                let center_x = pos[0] + size[0] * 0.5;
+                let monitor_center_x = origin[0] + monitor[0] * 0.5;
+                assert!(
+                    (center_x - monitor_center_x).abs() < 1.,
+                    "not centered on {monitor:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn toolbar_and_status_bar_do_not_clip_at_laptop_widths() {
+        for language in [i18n::Language::English, i18n::Language::Spanish] {
+            for width in [1040., 1140., 1280., 1360., 1440., 1512.] {
+                let ctx = egui::Context::default();
+                let mut view_mode = layout::ViewMode::Split;
+                let mut toolbar_rects = None;
+                let mut status_rects = None;
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        Vec2::new(width, 720.),
+                    )),
+                    ..Default::default()
+                };
+                let mut output = ctx.run_ui(input, |ui| {
+                    let (tb, _) = show_toolbar(
+                        ui,
+                        ToolbarState {
+                            language,
+                            keymap: keymap::KeymapName::Compatible,
+                            playing: false,
+                            sew_ready: true,
+                            animation: false,
+                            undo_available: true,
+                            redo_available: true,
+                            can_open_palette: true,
+                        },
+                        |ui, compact| {
+                            ui.add(
+                                egui::Button::new(if compact {
+                                    "A"
+                                } else {
+                                    i18n::tr(language, "Assistant")
+                                })
+                                .min_size(Vec2::new(if compact { 28. } else { 96. }, 26.)),
+                            )
+                        },
+                    );
+                    let sb = show_status_bar(
+                        ui,
+                        StatusBarState {
+                            language,
+                            playing: true,
+                            time_s: 12.34,
+                            dt_s: 1. / 120.,
+                            speed: Some(0.85),
+                            gpu: true,
+                            status: "Ready",
+                        },
+                        &mut view_mode,
+                    );
+                    egui::CentralPanel::default().show(ui, |_| {});
+                    toolbar_rects = Some(tb);
+                    status_rects = Some(sb);
+                });
+                output.textures_delta.clear();
+                let tb = toolbar_rects.unwrap();
+                let sb = status_rects.unwrap();
+                assert!(
+                    tb.brand_end_x < tb.assistant.left(),
+                    "{language:?} {width}: left={} assistant={:?}",
+                    tb.brand_end_x,
+                    tb.assistant
+                );
+                if let Some(search) = tb.search {
+                    assert!(
+                        tb.brand_end_x < search.left() && search.right() < tb.assistant.left(),
+                        "{language:?} {width}: search={search:?} assistant={:?}",
+                        tb.assistant
+                    );
+                }
+                for rect in [tb.play, tb.export, tb.assistant] {
+                    assert!(rect.left() >= 0. && rect.right() <= width + 0.5);
+                    assert!(rect.bottom() <= tb.bottom + 0.5);
+                }
+                assert!(
+                    sb.version.right() <= width + 0.5 && sb.version.left() >= 0.,
+                    "{language:?} {width}: version={:?}",
+                    sb.version
+                );
+                assert!(
+                    sb.version.height() < 24.,
+                    "{language:?} {width}: version wrapped height={}",
+                    sb.version.height()
+                );
+                assert!(sb.version.bottom() <= sb.panel.bottom() + 0.5);
+            }
+        }
     }
 }

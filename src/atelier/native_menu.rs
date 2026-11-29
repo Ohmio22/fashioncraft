@@ -108,7 +108,7 @@ fn nodes(items: &[Item], language: Language, keymap: KeymapName) -> Vec<Node> {
             Item::Run(label, id) => out.push(Node::Item {
                 title: tr(label),
                 action: Action::Run(id),
-                keys: keymap::label(keymap, id).or_else(|| id.descriptor().shortcut.map(String::from)),
+                keys: keymap::effective_label(keymap, id).filter(|k| key_equivalent(k).is_some()),
                 tip: None,
             }),
             Item::Sub(label, inner) => out.push(Node::Sub {

@@ -10,6 +10,9 @@ pub(super) enum ViewMode {
     Garment,
     Patterns,
 }
+pub(super) const DEFAULT_SPLIT: f32 = 0.48;
+pub(super) const DEFAULT_INSPECTOR_WIDTH: f32 = 280.;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub(super) struct WorkspaceLayout {
@@ -21,8 +24,8 @@ pub(super) struct WorkspaceLayout {
 impl Default for WorkspaceLayout {
     fn default() -> Self {
         Self {
-            split: 0.58,
-            inspector_width: 280.,
+            split: DEFAULT_SPLIT,
+            inspector_width: DEFAULT_INSPECTOR_WIDTH,
             inspector_open: true,
             mode: ViewMode::Split,
         }
@@ -33,12 +36,12 @@ impl WorkspaceLayout {
         self.split = if self.split.is_finite() {
             self.split.clamp(0.2, 0.8)
         } else {
-            0.58
+            DEFAULT_SPLIT
         };
         self.inspector_width = if self.inspector_width.is_finite() {
             self.inspector_width.clamp(240., 440.)
         } else {
-            280.
+            DEFAULT_INSPECTOR_WIDTH
         };
     }
     pub fn toggle_focus(&mut self, view: ViewMode) {
@@ -118,9 +121,9 @@ pub(super) fn arrange(ui: &mut egui::Ui, area: Rect, layout: &mut WorkspaceLayou
             .on_hover_text("Drag to resize · double-click to reset");
         if response.double_clicked() {
             if name == "workspace-split" {
-                layout.split = 0.58;
+                layout.split = DEFAULT_SPLIT;
             } else {
-                layout.inspector_width = 280.;
+                layout.inspector_width = DEFAULT_INSPECTOR_WIDTH;
             }
         } else if response.dragged()
             && let Some(p) = response.interact_pointer_pos()
@@ -153,6 +156,28 @@ pub(super) fn arrange(ui: &mut egui::Ui, area: Rect, layout: &mut WorkspaceLayou
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn default_split_gives_generous_room_to_3d_2d_and_inspector() {
+        let layout = WorkspaceLayout::default();
+        assert!((layout.split - 0.48).abs() < 1e-6);
+        assert!(layout.inspector_open);
+        for width in [1280., 1360., 1440., 1500.] {
+            // Left authoring rail is 52 px wide.
+            let area = Rect::from_min_size(egui::pos2(52., 0.), Vec2::new(width - 52., 760.));
+            let panes = rectangles(area, &layout);
+            let garment = panes.garment.unwrap();
+            let patterns = panes.patterns.unwrap();
+            let inspector = panes.inspector.unwrap();
+            assert!(garment.width() >= 440., "{width}: 3d={}", garment.width());
+            assert!(patterns.width() >= 470., "{width}: 2d={}", patterns.width());
+            assert!(
+                inspector.width() >= 270.,
+                "{width}: inspector={}",
+                inspector.width()
+            );
+        }
+    }
+
     #[test]
     fn panes_fit_small_and_large_windows_and_focus_preserves_split() {
         for width in [900., 1040., 1540., 2500.] {

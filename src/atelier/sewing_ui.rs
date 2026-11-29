@@ -183,6 +183,18 @@ fn sewing_primary_action(ui: &mut egui::Ui, editing: bool, easing_needed: bool) 
     button.clicked().then_some(easing_needed)
 }
 
+/// Consumes `Enter` in pair mode, or `Cmd+Enter` / `Ctrl+Enter` in M:N chain mode.
+fn consume_commit_seam_key(chain_mode: bool, ctx: &egui::Context) -> bool {
+    if chain_mode {
+        ctx.input_mut(|i| {
+            i.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter)
+                || i.consume_key(egui::Modifiers::CTRL, egui::Key::Enter)
+        })
+    } else {
+        ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter))
+    }
+}
+
 impl Atelier {
     pub(super) fn sewing_audit_controls(&mut self, ui: &mut egui::Ui) {
         let ui_lang = self.prefs.language;
@@ -364,7 +376,10 @@ impl Atelier {
                         self.commit_seam();
                     }
                     if self.authoring.sewing.chain_mode {
-                        ui.small(i18n::tr(ui_lang, "Keep adding edges, or Ctrl+Enter to apply"));
+                        ui.small(super::keymap::shown(i18n::tr(
+                            ui_lang,
+                            "Keep adding edges, or Cmd+Enter to apply",
+                        )));
                     } else if !easing_needed {
                         ui.small(i18n::tr(ui_lang, "Or click either canvas / press Enter to sew"));
                     }
@@ -419,7 +434,10 @@ impl Atelier {
                             }
                         });
                     }
-                    ui.small(i18n::tr(ui_lang, "Del removes the selected seam · Ctrl+Z restores it"));
+                    ui.small(super::keymap::shown(i18n::tr(
+                        ui_lang,
+                        "Del removes the selected seam · Cmd+Z restores it",
+                    )));
                 }
             });
     }
@@ -432,12 +450,8 @@ impl Atelier {
             self.authoring.ease = !self.authoring.ease;
             self.authoring.error = None;
         }
-        let modifiers = if self.authoring.sewing.chain_mode {
-            egui::Modifiers::CTRL
-        } else {
-            egui::Modifiers::NONE
-        };
-        if ctx.input_mut(|i| i.consume_key(modifiers, egui::Key::Enter)) {
+        let commit = consume_commit_seam_key(self.authoring.sewing.chain_mode, ctx);
+        if commit {
             self.commit_seam();
         }
     }
@@ -537,9 +551,11 @@ impl Atelier {
                     i18n::tr(ui_lang, "Sew")
                 };
                 let mut button = egui::Button::new(if ready {
-                    egui::RichText::new(label)
-                        .strong()
-                        .color(Color32::from_rgb(0x1b, 0x1b, 0x1f))
+                    egui::RichText::new(label).strong().color(if ui.visuals().dark_mode {
+                        Color32::from_rgb(0x1b, 0x1b, 0x1f)
+                    } else {
+                        Color32::WHITE
+                    })
                 } else {
                     egui::RichText::new(label)
                 });
@@ -548,10 +564,10 @@ impl Atelier {
                 }
                 if ui
                     .add_enabled(ready, button)
-                    .on_hover_text(i18n::tr(
+                    .on_hover_text(super::keymap::shown(i18n::tr(
                         ui_lang,
-                        "Enter commits a pair · Ctrl+Enter commits a chain",
-                    ))
+                        "Enter commits a pair · Cmd+Enter commits a chain",
+                    )))
                     .clicked()
                 {
                     self.commit_seam();
@@ -650,7 +666,11 @@ impl Atelier {
             s.references().map(|r| {
                 (
                     r.clone(),
-                    super::seam_links::seam_color(&s.id),
+                    super::seam_links::seam_color(
+                        &self.project.template.seams,
+                        &s.id,
+                        !in_3d && self.prefs.pattern_display.paper,
+                    ),
                     None,
                     self.authoring.selection.seam.as_ref() == Some(&s.id),
                 )
@@ -1438,5 +1458,49 @@ mod tests {
         );
         assert_eq!(frame(vec![click(false)]).0, Some(true));
         assert_eq!(frame(vec![]).0, None);
+    }
+
+    #[test]
+    fn commit_seam_key_supports_command_and_ctrl_in_chain_mode() {
+        let press = |modifiers| {
+            vec![
+                egui::Event::ModifiersChanged(modifiers),
+                egui::Event::Key {
+                    key: egui::Key::Enter,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                },
+            ]
+        };
+
+        for (chain_mode, mods, expected_commit) in [
+            (false, egui::Modifiers::NONE, true),
+            (false, egui::Modifiers::COMMAND, false),
+            (true, egui::Modifiers::NONE, false),
+            (true, egui::Modifiers::COMMAND, true),
+            (true, egui::Modifiers::CTRL, true),
+        ] {
+            let ctx = egui::Context::default();
+            let mut committed = false;
+            let mut retained = false;
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    events: press(mods),
+                    ..Default::default()
+                },
+                |_| {
+                    committed = consume_commit_seam_key(chain_mode, &ctx);
+                    retained = ctx.input(|i| i.key_pressed(egui::Key::Enter));
+                },
+            );
+            output.textures_delta.clear();
+            assert_eq!(
+                committed, expected_commit,
+                "chain={chain_mode} mods={mods:?}"
+            );
+            assert_eq!(retained, !expected_commit);
+        }
     }
 }

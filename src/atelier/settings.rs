@@ -19,6 +19,40 @@ pub(super) enum ThemeChoice {
     Dark,
 }
 
+/// How trackpad gestures, scroll wheels, and pointer drags navigate the 2D board and 3D view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum NavigationMode {
+    Trackpad,
+    Mouse,
+}
+
+impl NavigationMode {
+    pub(super) const ALL: [Self; 2] = [Self::Trackpad, Self::Mouse];
+
+    /// Native trackpad ergonomics by default on macOS; classic mouse-wheel ergonomics elsewhere.
+    pub(super) fn platform_default() -> Self {
+        if cfg!(target_os = "macos") {
+            Self::Trackpad
+        } else {
+            Self::Mouse
+        }
+    }
+
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Trackpad => "Trackpad",
+            Self::Mouse => "Mouse",
+        }
+    }
+}
+
+impl Default for NavigationMode {
+    fn default() -> Self {
+        Self::platform_default()
+    }
+}
+
 /// Board magnet step in millimetres.
 pub(super) const SNAP_MM_MIN: f64 = 0.1;
 pub(super) const SNAP_MM_MAX: f64 = 100.;
@@ -60,6 +94,8 @@ pub(super) struct Preferences {
     pub(super) iterations: usize,
     /// Which keys run tools and piece actions.
     pub(super) keymap: super::keymap::KeymapName,
+    /// Trackpad vs Mouse navigation mapping for the 2D board and 3D viewport.
+    pub(super) navigation: NavigationMode,
     /// Folder the library window shows; none uses `library` in the session folder.
     pub(super) library_dir: Option<std::path::PathBuf>,
     /// Language of the menus and tool rows.
@@ -196,6 +232,7 @@ impl Default for Preferences {
             dt: DEFAULT_DT,
             iterations: DEFAULT_ITERATIONS,
             keymap: Default::default(),
+            navigation: Default::default(),
             library_dir: None,
             language: Default::default(),
             user_poses: Default::default(),
@@ -354,6 +391,23 @@ pub(super) fn window(
                 "Compatible: the single keys garment designers know (S rectangle, H polygon, \
                  Cmd+K freeze…). FashionCraft classic: this editor's earlier keys (G, R, M, K, D)",
             );
+            ui.horizontal(|ui| {
+                ui.label(super::i18n::tr(prefs.language, "Navigation"));
+                for mode in NavigationMode::ALL {
+                    edited |= ui
+                        .selectable_value(
+                            &mut prefs.navigation,
+                            mode,
+                            super::i18n::tr(prefs.language, mode.label()),
+                        )
+                        .changed();
+                }
+            })
+            .response
+            .on_hover_text(super::i18n::tr(
+                prefs.language,
+                "Trackpad: two-finger pan (2D) or orbit (3D), Shift+scroll pans 3D, pinch or Cmd/Ctrl+scroll zooms, Option/Alt+drag orbits 3D. Mouse: wheel zooms, middle or right drag pans or orbits.",
+            ));
 
             ui.separator();
             super::workspace::group_title(ui, "Board");
@@ -544,8 +598,13 @@ mod tests {
                 guides: false,
                 ruler_unit: super::super::board_guides::RulerUnit::Inch,
                 measurements: false,
-                white_sheet: true,
+                paper: true,
+                seam_chips: false,
+                seam_lines: true,
                 grain: false,
+                print_tiles: true,
+                print_paper: super::super::board_display::TilePaper::A3,
+                print_landscape: true,
             },
             dt: 1.0 / 120.0,
             iterations: 24,
@@ -639,6 +698,32 @@ mod tests {
         assert_eq!(prefs.dt, DT_MAX);
         assert_eq!(prefs.iterations, ITERATIONS_MAX);
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn navigation_mode_defaults_by_platform_and_keeps_backward_compatibility() {
+        assert_eq!(
+            NavigationMode::default(),
+            if cfg!(target_os = "macos") {
+                NavigationMode::Trackpad
+            } else {
+                NavigationMode::Mouse
+            }
+        );
+
+        let legacy = super::parse(r#"{"theme":"dark","iterations":20}"#);
+        assert_eq!(legacy.theme, ThemeChoice::Dark);
+        assert_eq!(legacy.iterations, 20);
+        assert_eq!(legacy.navigation, NavigationMode::platform_default());
+
+        let trackpad = super::parse(r#"{"navigation":"trackpad"}"#);
+        assert_eq!(trackpad.navigation, NavigationMode::Trackpad);
+        let mouse = super::parse(r#"{"navigation":"mouse"}"#);
+        assert_eq!(mouse.navigation, NavigationMode::Mouse);
+
+        let broken = super::parse(r#"{"theme":"light","navigation":"joystick"}"#);
+        assert_eq!(broken.theme, ThemeChoice::Light);
+        assert_eq!(broken.navigation, NavigationMode::platform_default());
     }
 
     #[test]

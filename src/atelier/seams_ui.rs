@@ -228,6 +228,7 @@ impl Atelier {
             );
         }
         let chosen_piece = self.authoring.selected.clone();
+        let lengths = fashioncraft::garment::grading::apply::seam_lengths(&self.project.template);
         let seams: Vec<_> = self
             .project
             .template
@@ -256,10 +257,19 @@ impl Atelier {
                     Color32::TRANSPARENT
                 };
                 ui.painter().rect_filled(rect, 3., fill);
-                ui.painter().circle_filled(
+                let number = self
+                    .project
+                    .template
+                    .seams
+                    .iter()
+                    .position(|s| s.id == seam.id)
+                    .unwrap_or(0);
+                paint_seam_chip(
+                    ui.painter(),
                     egui::pos2(rect.left() + columns.dot, rect.center().y),
-                    3.5,
-                    super::seam_links::seam_color(&seam.id),
+                    number,
+                    &self.project.template.seams,
+                    15.,
                 );
                 let text = |ui: &egui::Ui, text: String, color: Color32, x: f32, until: f32| {
                     let galley = egui::WidgetText::from(egui::RichText::new(text).color(color))
@@ -296,13 +306,26 @@ impl Atelier {
                         columns.kind,
                     );
                 }
-                text(
-                    ui,
-                    format!("{}:{}", 1 + seam.a_tail.len(), 1 + seam.b_tail.len()),
-                    weak,
-                    columns.kind,
-                    columns.actions,
-                );
+                // The kind, or the length difference when the sides differ with no ease.
+                let mismatch = lengths
+                    .get(&seam.id)
+                    .filter(|l| super::board_display::seam_mismatched(**l, seam.allow_ease));
+                match mismatch {
+                    Some(l) => text(
+                        ui,
+                        super::board_display::delta_text(l.1 - l.0),
+                        Color32::from_rgb(0xff, 0xc1, 0x4d),
+                        columns.kind,
+                        columns.actions,
+                    ),
+                    None => text(
+                        ui,
+                        format!("{}:{}", 1 + seam.a_tail.len(), 1 + seam.b_tail.len()),
+                        weak,
+                        columns.kind,
+                        columns.actions,
+                    ),
+                }
             }
             let mut acted = false;
             if picked || hovered {
@@ -392,9 +415,14 @@ impl Atelier {
         let accent = super::workspace::accent(ui.visuals());
         ui.add_space(6.);
         ui.horizontal(|ui| {
-            let (dot, _) = ui.allocate_exact_size(Vec2::splat(10.), egui::Sense::hover());
-            ui.painter()
-                .circle_filled(dot.center(), 3.5, super::seam_links::seam_color(id));
+            let number = self
+                .project
+                .template
+                .seams
+                .iter()
+                .position(|s| s.id == id)
+                .unwrap_or(0);
+            seam_chip(ui, number, &self.project.template.seams, 15.);
             ui.label(
                 egui::RichText::new(i18n::tr(ui_lang, "Seam"))
                     .strong()
@@ -500,6 +528,40 @@ struct SeamActions {
 }
 
 /// Where the columns of the seams table start, from the row's left edge.
+/// A numbered seam chip of `size` pixels at `centre`: the seam's place in the seam list from 1,
+/// on its colour, the same chip the 2D board draws beside the sewn edges.
+pub(super) fn paint_seam_chip(
+    painter: &egui::Painter,
+    centre: egui::Pos2,
+    index: usize,
+    seams: &[fashioncraft::garment::seam::SeamSpec],
+    size: f32,
+) {
+    let tone = seams.get(index).map_or_else(
+        || super::board_display::seam_tone(index, false),
+        |s| super::seam_links::seam_color(seams, &s.id, false),
+    );
+    painter.circle_filled(centre, size * 0.5, tone);
+    painter.text(
+        centre,
+        egui::Align2::CENTER_CENTER,
+        (index + 1).to_string(),
+        egui::FontId::monospace(size * 0.6),
+        super::board_display::chip_ink(false),
+    );
+}
+
+/// [`paint_seam_chip`] laid out in a row.
+pub(super) fn seam_chip(
+    ui: &mut egui::Ui,
+    index: usize,
+    seams: &[fashioncraft::garment::seam::SeamSpec],
+    size: f32,
+) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::hover());
+    paint_seam_chip(ui.painter(), rect.center(), index, seams, size);
+}
+
 struct SeamColumns {
     dot: f32,
     name: f32,
@@ -515,15 +577,15 @@ impl SeamColumns {
 
     fn new(width: f32) -> Self {
         let actions = width - 50.;
-        let kind = actions - 34.;
-        let name = 22.;
+        let kind = actions - 46.;
+        let name = 26.;
         let joins = if width < Self::JOINS_FROM {
             kind
         } else {
             name + (kind - name) * 0.48
         };
         Self {
-            dot: 10.,
+            dot: 11.,
             name,
             joins,
             kind,

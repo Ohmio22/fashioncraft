@@ -52,6 +52,124 @@ fn piece_row(
     row
 }
 
+/// One piece in the pieces list: a thumbnail of its real outline, its name and fabric, and how
+/// many to cut with a short note (on fold, pair). An amber dot marks a piece with a seam whose
+/// sides differ in length.
+fn piece_list_row(
+    ui: &mut egui::Ui,
+    outline: &[glam::DVec2],
+    name: &str,
+    fabric: &str,
+    (count, note): (&str, Option<&str>),
+    warn: bool,
+    chosen: bool,
+) -> egui::Response {
+    let width = ui.available_width();
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 40.), egui::Sense::click());
+    if !ui.is_rect_visible(rect) {
+        return response;
+    }
+    let visuals = ui.visuals();
+    let accent = super::board_display::FUCHSIA;
+    let fill = if chosen {
+        accent.gamma_multiply(0.14)
+    } else if response.hovered() {
+        visuals.widgets.hovered.bg_fill
+    } else {
+        Color32::TRANSPARENT
+    };
+    let painter = ui.painter();
+    painter.rect_filled(rect, 3., fill);
+    // The thumbnail, on the sunken board tone.
+    let frame = egui::Rect::from_min_size(rect.left_top() + Vec2::new(6., 4.), Vec2::new(26., 32.));
+    painter.rect_filled(frame, 3., visuals.extreme_bg_color);
+    let inner = frame.shrink(4.);
+    let thumb = super::board_display::thumbnail(
+        outline,
+        [
+            glam::DVec2::new(f64::from(inner.min.x), f64::from(inner.min.y)),
+            glam::DVec2::new(f64::from(inner.max.x), f64::from(inner.max.y)),
+        ],
+    );
+    if thumb.len() >= 3 {
+        let ink = if chosen {
+            super::board_display::FUCHSIA_INK
+        } else {
+            visuals.text_color().gamma_multiply(0.8)
+        };
+        painter.add(egui::Shape::closed_line(
+            thumb
+                .iter()
+                .map(|p| egui::pos2(p.x as f32, p.y as f32))
+                .collect(),
+            Stroke::new(1.2, ink),
+        ));
+    }
+    // Count and note on the right.
+    let mut right = rect.right() - 8.;
+    if let Some(note) = note {
+        let galley = painter.layout_no_wrap(
+            note.to_owned(),
+            egui::FontId::proportional(10.5),
+            visuals.text_color(),
+        );
+        let badge = egui::Rect::from_min_size(
+            egui::pos2(right - galley.size().x - 10., rect.center().y - 9.),
+            Vec2::new(galley.size().x + 10., 18.),
+        );
+        painter.rect_filled(badge, 3., visuals.widgets.inactive.bg_fill);
+        painter.galley(
+            badge.center() - galley.size() * 0.5,
+            galley,
+            visuals.text_color(),
+        );
+        right = badge.left() - 6.;
+    }
+    let count = painter.layout_no_wrap(
+        count.to_owned(),
+        egui::FontId::monospace(12.5),
+        visuals.strong_text_color(),
+    );
+    let count_at = egui::pos2(
+        right - count.size().x,
+        rect.center().y - count.size().y * 0.5,
+    );
+    right = count_at.x - 6.;
+    painter.galley(count_at, count, visuals.strong_text_color());
+    if warn {
+        painter.circle_filled(
+            egui::pos2(right - 3.5, rect.center().y),
+            3.5,
+            Color32::from_rgb(0xff, 0xc1, 0x4d),
+        );
+        right -= 13.;
+    }
+    // Name over fabric, truncated to the room left.
+    let x = frame.right() + 10.;
+    let room = (right - x).max(20.);
+    let ink = if chosen {
+        Color32::from_rgb(0xf2, 0xc5, 0xee)
+    } else {
+        visuals.text_color()
+    };
+    let line = |text: &str, size: f32, color: Color32| {
+        egui::WidgetText::from(egui::RichText::new(text).size(size).color(color)).into_galley(
+            ui,
+            Some(egui::TextWrapMode::Truncate),
+            room,
+            egui::TextStyle::Body,
+        )
+    };
+    let title = line(name, 13., ink);
+    let sub = line(fabric, 11.5, visuals.weak_text_color());
+    let top = rect.center().y - (title.size().y + sub.size().y) * 0.5;
+    let sub_y = top + title.size().y;
+    ui.painter().galley(egui::pos2(x, top), title, ink);
+    ui.painter()
+        .galley(egui::pos2(x, sub_y), sub, ui.visuals().weak_text_color());
+    response
+}
+
 fn trim_kind(kind: &TrimKind) -> &'static str {
     match kind {
         TrimKind::Button { .. } => "Button",
@@ -130,10 +248,23 @@ impl Atelier {
             .iter()
             .find(|(v, ..)| *v == tab)
             .map_or("", |(.., l)| l);
+        let lengths = fashioncraft::garment::grading::apply::seam_lengths(t);
         ui.horizontal(|ui| {
             ui.add_space(4.);
             ui.label(egui::RichText::new(i18n::tr(ui_lang, title)).strong());
             ui.label(egui::RichText::new(count.to_string()).weak());
+            if tab == BrowserTab::Pieces {
+                // How many pieces the cutting list asks for in all.
+                let to_cut: u32 = t
+                    .panels
+                    .iter()
+                    .map(|p| p.cutting.right + p.cutting.left)
+                    .sum();
+                ui.label(
+                    egui::RichText::new(format!("· {to_cut} {}", i18n::tr(ui_lang, "to cut")))
+                        .weak(),
+                );
+            }
         });
         let selected = self.selected_panels();
         let piece_name = |id: &str| {
@@ -151,7 +282,11 @@ impl Atelier {
         let mut chose_fabric = None;
         egui::ScrollArea::vertical()
             .id_salt(("object-browser-list", tab))
-            .max_height(156.)
+            .max_height(if tab == BrowserTab::Pieces {
+                204.
+            } else {
+                156.
+            })
             .auto_shrink([false, true])
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 1.;
@@ -163,11 +298,37 @@ impl Atelier {
                                 .iter()
                                 .find(|f| f.id == p.fabric)
                                 .map_or(p.fabric.as_str(), |f| f.name.as_str());
-                            let row = super::workspace::list_row(
+                            let outline = p
+                                .polygon
+                                .as_ref()
+                                .and_then(|poly| poly.outer_points().ok())
+                                .unwrap_or_else(|| {
+                                    let (w, h) = (p.pattern.width, p.pattern.height);
+                                    vec![
+                                        glam::DVec2::ZERO,
+                                        glam::DVec2::new(w, 0.),
+                                        glam::DVec2::new(w, h),
+                                        glam::DVec2::new(0., h),
+                                    ]
+                                });
+                            let (count, note) = super::board_display::cut_badge(
+                                ui_lang,
+                                &p.cutting,
+                                p.fold_line().is_some(),
+                            );
+                            let warn = t.seams.iter().any(|s| {
+                                s.references().any(|r| r.panel == p.id)
+                                    && lengths.get(&s.id).is_some_and(|l| {
+                                        super::board_display::seam_mismatched(*l, s.allow_ease)
+                                    })
+                            });
+                            let row = piece_list_row(
                                 ui,
-                                Some(fabric_swatch(t, &p.fabric)),
+                                &outline,
                                 &p.name,
                                 fabric,
+                                (&count, note),
+                                warn,
                                 selected.contains(&p.id),
                             )
                             .on_hover_text(piece_row(t, p, ui_lang));
@@ -278,11 +439,69 @@ impl Atelier {
         let shift = ui.input(|i| i.modifiers.shift);
         self.pick_object(pick, shift);
         if tab == BrowserTab::Pieces {
+            self.sew_status(ui);
             self.archive_list(ui);
         }
         if tab == BrowserTab::Fabrics {
             self.fabric_actions(ui, current_fabric);
         }
+    }
+
+    /// The seams' state in one line under the pieces: ready to sew, or which seams differ in
+    /// length (by more than 1.0 mm with no ease allowed), each with its numbered chip.
+    fn sew_status(&self, ui: &mut egui::Ui) {
+        let ui_lang = self.prefs.language;
+        let t = &self.project.template;
+        if t.seams.is_empty() {
+            return;
+        }
+        let lengths = fashioncraft::garment::grading::apply::seam_lengths(t);
+        let off: Vec<(usize, &fashioncraft::garment::seam::SeamSpec, f64)> = t
+            .seams
+            .iter()
+            .enumerate()
+            .filter_map(|(n, s)| {
+                let l = lengths.get(&s.id)?;
+                super::board_display::seam_mismatched(*l, s.allow_ease).then_some((n, s, l.1 - l.0))
+            })
+            .collect();
+        let (tone, mark) = if off.is_empty() {
+            (Color32::from_rgb(0x4a, 0xde, 0x80), "✔")
+        } else {
+            (Color32::from_rgb(0xff, 0xc1, 0x4d), "!")
+        };
+        ui.add_space(4.);
+        egui::Frame::new()
+            .fill(tone.gamma_multiply(0.08))
+            .stroke(Stroke::new(1., tone.gamma_multiply(0.4)))
+            .corner_radius(5)
+            .inner_margin(egui::Margin::symmetric(9, 7))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new(mark).color(tone).strong());
+                    ui.label(
+                        egui::RichText::new(super::board_display::sew_status(ui_lang, off.len()))
+                            .strong(),
+                    );
+                });
+                for (n, seam, delta) in &off {
+                    ui.horizontal(|ui| {
+                        super::seams_ui::seam_chip(ui, *n, &t.seams, 15.);
+                        ui.label(egui::RichText::new(&seam.id).small());
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "{} mm",
+                                    super::board_display::delta_text(*delta)
+                                ))
+                                .monospace()
+                                .color(tone),
+                            );
+                        });
+                    });
+                }
+            });
     }
 
     /// Copy the chosen fabric, or cut the selected pieces from it.

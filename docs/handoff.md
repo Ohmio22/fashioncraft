@@ -36,6 +36,32 @@ The 2D board draws every piece's grain line with an arrow at each end, turned wi
 (`board_display::board_grain_line`, the export's `markings::grain_line`; toggle **Grain lines**
 in the view settings). The 1:1 PDF does not draw grain lines yet.
 
+## 2D board visual redesign — 28 November 2026
+
+The 2D canvas has two surfaces, Graphite (default) and Paper / cutting table
+(`PatternDisplay::paper`, saved as `white_sheet`; colours in `PatternDisplay::colors`). Only the
+board changes; panels keep the theme. The grid is metric in three levels, 10/50/100 mm, thinning
+out with zoom (`board_display::grid_levels`, `grid_tier`); the rulers follow the surface.
+
+Pieces draw a translucent fill, the sewing line leading and the cutting line outside it when the
+piece has an allowance; selection is fuchsia and nothing else is. The label is inside the piece
+(name, then `board_display::cut_label` from `CutInfo`, English/Spanish), fitted to the outline's
+width at its middle (`level_span`) and laid out with the grain line so they never cross
+(`label_layout`). Limit: the allowance band between the two lines is not filled (egui fills only
+convex shapes; the band would need its own triangulation).
+
+Seams: colour by seam index (`seam_links::seam_color(seams, id, paper)` → `board_display::seam_tone`),
+numbered chips beside every sewn edge (amber dot past 1.0 mm without ease, `seam_mismatched`),
+2D dashed guides only for the chosen/hovered seam unless **Seam guide lines** is on
+(`PatternDisplay::seam_lines`; the 3D toggle is unchanged). Length pills are placed together
+over all pieces by `board_display::stagger`, clear of chips and of each other.
+
+Pieces panel: `object_browser_ui::piece_list_row` (outline thumbnail via
+`board_display::thumbnail`, `cut_badge`), the status line `sew_status`, and numbered chips in the
+seam table (`seams_ui::paint_seam_chip`). Not done from the approved design yet: the Tools,
+States and Print artboards (walk seams, notch types on the cutting line, fold brackets, body
+guide names, allowance band fill).
+
 ## Vicu, the Assistant's mascot — 28 November 2026
 
 `src/atelier/vicu.rs` draws the Assistant's vicuña (artwork in `assets/branding/vicu/`, see its

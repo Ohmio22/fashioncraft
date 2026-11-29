@@ -361,7 +361,10 @@ impl Atelier {
         let Some(mode) = self.authoring.style_lines.mode else {
             return false;
         };
-        if response.ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        if response
+            .ctx
+            .input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
             let s = &mut self.authoring.style_lines;
             if s.draw.is_some() {
                 s.draw = None;
@@ -444,7 +447,9 @@ impl Atelier {
             }
         }
         let finish = response.double_clicked_by(egui::PointerButton::Primary)
-            || response.ctx.input(|i| i.key_pressed(egui::Key::Enter));
+            || response
+                .ctx
+                .input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
         if finish && let Some((panel, points, _)) = self.authoring.style_lines.draw.take() {
             if points.len() < 2 {
                 self.status = i18n::tr(ui_lang, "A line needs two points").into();

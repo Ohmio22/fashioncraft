@@ -63,32 +63,50 @@ struct Sheet<'a> {
     rows: Vec<Row>,
 }
 
+/// All rows shown in the shortcuts sheet for `language` and `keymap`: every menu command
+/// with keys (in menu order), any remaining registry commands with keys under "Tools", and
+/// wired tool/viewport shortcuts from `keymap::EXTRA_SHORTCUTS`.
+pub(super) fn rows(language: i18n::Language, keymap: super::keymap::KeymapName) -> Vec<Row> {
+    let keys = |id: CommandId| {
+        super::keymap::effective_label(keymap, id)
+            .map(|k| super::keymap::shown(&k))
+            .unwrap_or_default()
+    };
+    let mut sheet = Sheet {
+        keys: &keys,
+        language,
+        seen: vec![],
+        rows: vec![],
+    };
+    for (menu, items) in MENUS {
+        walk(items, menu, "", &mut sheet);
+    }
+    for d in commands::REGISTRY {
+        let k = keys(d.id);
+        if !k.is_empty() && !sheet.seen.contains(&d.id) {
+            sheet.seen.push(d.id);
+            sheet.rows.push(Row {
+                menu: "Tools",
+                label: i18n::tr(language, d.label).to_owned(),
+                keys: k,
+            });
+        }
+    }
+    for extra in super::keymap::EXTRA_SHORTCUTS {
+        sheet.rows.push(Row {
+            menu: extra.menu,
+            label: i18n::tr(language, extra.label).to_owned(),
+            keys: super::keymap::shown(extra.keys),
+        });
+    }
+    sheet.rows
+}
+
 impl Atelier {
     /// The sheet's rows: the menus' commands with keys, in menu order, then the commands with
-    /// keys that no menu lists (the tools of the tool rows), under "Tools".
+    /// keys that no menu lists (the tools of the tool rows), under "Tools", plus canvas/tool shortcuts.
     pub(super) fn shortcut_rows(&self) -> Vec<Row> {
-        let keys = |id: CommandId| self.tool_keys(id);
-        let mut sheet = Sheet {
-            keys: &keys,
-            language: self.prefs.language,
-            seen: vec![],
-            rows: vec![],
-        };
-        for (menu, items) in MENUS {
-            walk(items, menu, "", &mut sheet);
-        }
-        for d in commands::REGISTRY {
-            let k = keys(d.id);
-            if !k.is_empty() && !sheet.seen.contains(&d.id) {
-                sheet.seen.push(d.id);
-                sheet.rows.push(Row {
-                    menu: "Tools",
-                    label: i18n::tr(self.prefs.language, d.label).to_owned(),
-                    keys: k,
-                });
-            }
-        }
-        sheet.rows
+        rows(self.prefs.language, self.prefs.keymap)
     }
 
     pub(super) fn shortcuts_window(&mut self, ctx: &egui::Context) {
@@ -155,5 +173,122 @@ impl Atelier {
             d.insert_temp(id, open);
             d.insert_temp(query_id, query);
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    fn menu_commands() -> Vec<(CommandId, &'static str)> {
+        fn walk_ids(items: &[Item], out: &mut Vec<(CommandId, &'static str)>) {
+            for item in items {
+                match *item {
+                    Item::Run(label, id) => {
+                        if !out.iter().any(|(existing, _)| *existing == id) {
+                            out.push((id, label));
+                        }
+                    }
+                    Item::Sub(_, inner) => walk_ids(inner, out),
+                    Item::Custom(_) | Item::Separator => {}
+                }
+            }
+        }
+        let mut out = Vec::new();
+        for (_, items) in MENUS {
+            walk_ids(items, &mut out);
+        }
+        out
+    }
+
+    #[test]
+    fn help_sheet_tracks_every_wired_and_keymap_shortcut() {
+        let menus = menu_commands();
+        for map in super::super::keymap::KeymapName::ALL {
+            for language in [i18n::Language::English, i18n::Language::Spanish] {
+                let sheet = rows(language, map);
+                // Every unique REGISTRY command that has an active key in `map` must appear once.
+                let mut active_commands = Vec::new();
+                for d in commands::REGISTRY {
+                    if let Some(raw) = super::super::keymap::effective_label(map, d.id) {
+                        active_commands.push((d.id, super::super::keymap::shown(&raw)));
+                    }
+                }
+                let expected_extra: Vec<_> = super::super::keymap::EXTRA_SHORTCUTS
+                    .iter()
+                    .map(|e| {
+                        (
+                            e.menu,
+                            i18n::tr(language, e.label).to_owned(),
+                            super::super::keymap::shown(e.keys),
+                        )
+                    })
+                    .collect();
+                assert_eq!(
+                    sheet.len(),
+                    active_commands.len() + expected_extra.len(),
+                    "row count mismatch in {map:?} / {language:?}"
+                );
+
+                // Every binding of `map` appears in the sheet with its shown key string.
+                for b in super::super::keymap::bindings(map) {
+                    let expected_key = super::super::keymap::shown(
+                        &super::super::keymap::effective_label(map, b.command).unwrap(),
+                    );
+                    let expected_label = menus
+                        .iter()
+                        .find_map(|(id, label)| (*id == b.command).then_some(*label))
+                        .unwrap_or(b.command.descriptor().label);
+                    let translated = i18n::tr(language, expected_label);
+                    assert!(
+                        sheet.iter().any(|r| {
+                            r.keys == expected_key
+                                && (r.label == translated
+                                    || r.label.ends_with(&format!("› {translated}")))
+                        }),
+                        "missing keymap command {:?} ({expected_key}) in {map:?}/{language:?}",
+                        b.command
+                    );
+                }
+
+                // Every EXTRA_SHORTCUTS entry is present and its menu/label has Spanish translation.
+                for (menu, label, keys) in &expected_extra {
+                    assert!(
+                        sheet
+                            .iter()
+                            .any(|r| r.menu == *menu && r.label == *label && r.keys == *keys),
+                        "missing extra shortcut {menu} / {label} ({keys})"
+                    );
+                }
+
+                // Zero exact duplicate rows within any sheet section.
+                let unique: BTreeSet<_> = sheet
+                    .iter()
+                    .map(|r| (r.menu, r.label.as_str(), r.keys.as_str()))
+                    .collect();
+                assert_eq!(unique.len(), sheet.len(), "duplicate shortcut row");
+            }
+        }
+    }
+
+    #[test]
+    fn every_shortcuts_sheet_extra_entry_translates_into_spanish() {
+        for extra in super::super::keymap::EXTRA_SHORTCUTS {
+            if extra.menu != "Global" {
+                assert_ne!(
+                    i18n::tr(i18n::Language::Spanish, extra.menu),
+                    extra.menu,
+                    "missing Spanish menu header for {}",
+                    extra.menu
+                );
+            }
+            assert_ne!(
+                i18n::tr(i18n::Language::Spanish, extra.label),
+                extra.label,
+                "missing Spanish translation for {}",
+                extra.label
+            );
+        }
     }
 }

@@ -481,32 +481,54 @@ impl Atelier {
             let [a, b] = self.guide_line_screen(rect, axis, at);
             painter.line_segment([a, b], Stroke::new(1.5, GUIDE_COLOR));
         }
-        // Readout beside the guide being dragged or selected.
-        let readout = match ui_state.drag {
-            Some(GuideDrag::New { axis, at }) => Some((axis, at)),
-            Some(GuideDrag::Move { index, at }) => {
-                Some((self.project.board_guides.lines[index].axis, at))
-            }
-            _ => ui_state
-                .selected
-                .and_then(|i| self.project.board_guides.lines.get(i))
-                .map(|l| (l.axis, l.position_m)),
+        // Every guide is named in the margin by where it stands, read from the rulers'
+        // origin: quiet, and in the guide colour for the guide being dragged or selected.
+        let colors = display.colors();
+        let ruler = if display.rulers && self.rulers_active() {
+            RULER_PX
+        } else {
+            0.
         };
-        if let Some((axis, at)) = readout {
+        let mut labels: Vec<(GuideAxis, f64, bool)> = vec![];
+        if display.guides {
+            for (i, line) in self.project.board_guides.lines.iter().enumerate() {
+                let (at, active) = match ui_state.drag {
+                    Some(GuideDrag::Move { index, at }) if index == i => (at, true),
+                    _ => (line.position_m, ui_state.selected == Some(i)),
+                };
+                labels.push((line.axis, at, active));
+            }
+        }
+        if let Some(GuideDrag::New { axis, at }) = ui_state.drag {
+            labels.push((axis, at, true));
+        }
+        for (axis, at, active) in labels {
             let [a, _] = self.guide_line_screen(rect, axis, at);
-            let anchor = match axis {
-                GuideAxis::Horizontal => egui::pos2(rect.min.x + RULER_PX + 6., a.y - 3.),
-                GuideAxis::Vertical => egui::pos2(a.x + 4., rect.min.y + RULER_PX + 4.),
+            let (anchor, align) = match axis {
+                GuideAxis::Horizontal => (
+                    egui::pos2(rect.min.x + ruler + 6., a.y),
+                    egui::Align2::LEFT_CENTER,
+                ),
+                GuideAxis::Vertical => (
+                    egui::pos2(a.x, rect.min.y + ruler + 6.),
+                    egui::Align2::CENTER_TOP,
+                ),
             };
-            painter.text(
+            if !rect.contains(anchor) {
+                continue;
+            }
+            super::board::paint_pill(
+                painter,
+                &colors,
                 anchor,
-                match axis {
-                    GuideAxis::Horizontal => egui::Align2::LEFT_BOTTOM,
-                    GuideAxis::Vertical => egui::Align2::LEFT_TOP,
-                },
+                align,
                 unit.format(at - origin[guide_axis_index(axis)]),
-                egui::FontId::proportional(11.),
-                GUIDE_COLOR,
+                if active {
+                    GUIDE_COLOR
+                } else {
+                    GUIDE_COLOR.gamma_multiply(0.45)
+                },
+                if active { GUIDE_COLOR } else { colors.muted },
             );
         }
         if !display.rulers {
@@ -518,24 +540,37 @@ impl Atelier {
                 egui::Align2::RIGHT_TOP,
                 i18n::tr(ui_lang, "Rulers hidden while the board is rotated"),
                 egui::FontId::proportional(11.),
-                Color32::from_gray(0x77),
+                colors.muted,
             );
             return;
         }
         let board = &self.authoring.board;
         let r = ruler_rects(rect);
-        let fill = Color32::from_rgb(0xEE, 0xEF, 0xF2);
-        let ink = Color32::from_gray(0x55);
+        // The rulers follow the board surface: a panel strip on Graphite, the cutting table's
+        // edge on Paper.
+        let (fill, ink, edge) = if display.paper {
+            (
+                Color32::from_rgb(0xEB, 0xE7, 0xDE),
+                Color32::from_rgb(0x55, 0x58, 0x5F),
+                Color32::from_rgba_unmultiplied(20, 21, 25, 56),
+            )
+        } else {
+            (
+                Color32::from_rgb(0x26, 0x27, 0x2B),
+                Color32::from_rgb(0xA4, 0xA6, 0xAD),
+                Color32::from_white_alpha(20),
+            )
+        };
         for strip in [r.top, r.left, r.corner] {
             painter.rect_filled(strip, 0., fill);
         }
         painter.line_segment(
             [r.top.left_bottom(), r.top.right_bottom()],
-            Stroke::new(1., Color32::from_gray(0xC8)),
+            Stroke::new(1., edge),
         );
         painter.line_segment(
             [r.left.right_top(), r.left.right_bottom()],
-            Stroke::new(1., Color32::from_gray(0xC8)),
+            Stroke::new(1., edge),
         );
         let per_metre = unit.per_metre();
         let pixels_per_unit = f64::from(board.scale) / per_metre;

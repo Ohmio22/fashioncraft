@@ -69,6 +69,7 @@ fn shortcuts_are_only_for_wired_keys() {
             (CommandId::SelectAllPieces, "Cmd+A"),
             (CommandId::CopyPieces, "Cmd+C"),
             (CommandId::PastePieces, "Cmd+V"),
+            (CommandId::DeletePieces, "Del"),
         ]
     );
 }

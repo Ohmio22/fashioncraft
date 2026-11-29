@@ -118,6 +118,135 @@ pub(super) fn label(map: KeymapName, command: CommandId) -> Option<String> {
         .map(|b| format!("{}{}", b.mods.prefix(), b.key.name()))
 }
 
+/// The active key string for `command` in `map`, falling back to its shared descriptor shortcut.
+pub(super) fn effective_label(map: KeymapName, command: CommandId) -> Option<String> {
+    label(map, command).or_else(|| command.descriptor().shortcut.map(String::from))
+}
+
+/// Context within which a keyboard shortcut fires without conflicting with peers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(super) enum ShortcutContext {
+    Global,
+    Board2d,
+    Viewport3dSew,
+    Viewport3dPlace,
+    Viewport3dBrush,
+}
+
+/// Non-registry wired shortcuts audited alongside `commands::REGISTRY` and `keymap::bindings`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ExtraShortcut {
+    pub context: ShortcutContext,
+    pub menu: &'static str,
+    pub label: &'static str,
+    pub keys: &'static str,
+}
+
+pub(super) const EXTRA_SHORTCUTS: &[ExtraShortcut] = &[
+    ExtraShortcut {
+        context: ShortcutContext::Global,
+        menu: "Global",
+        label: "Command palette",
+        keys: "Shift+Cmd+P",
+    },
+    ExtraShortcut {
+        context: ShortcutContext::Global,
+        menu: "Global",
+        label: "Quick actions",
+        keys: "Q",
+    },
+    ExtraShortcut {
+        context: ShortcutContext::Board2d,
+        menu: "2D board",
+        label: "Rotate 2D view -15°",
+        keys: "[",
+    },
+    ExtraShortcut {
+        context: ShortcutContext::Board2d,
+        menu: "2D board",
+        label: "Rotate 2D view +15°",
+        keys: "]",
+    },
+    ExtraShortcut {
+        context: ShortcutContext::Board2d,
+        menu: "2D board",
+        label: "Reset 2D view",
+        keys: "Home",
+    },
+    ExtraShortcut {
+        context: ShortcutContext::Board2d,
+        menu: "2D board",
+        label: "Nudge selected points 1 mm",
+        keys: "Arrows",
+    },
+    ExtraShortcut {
+        context: ShortcutContext::Board2d,
+        menu: "2D board",
+        label: "Nudge selected points 10 mm",
+        keys: "Shift+Arrows",
+    },
+    ExtraShortcut {
+        context: ShortcutContext::Board2d,
+        menu: "2D board",
+        label: "Undo last polygon point",
+        keys: "Backspace",
+    },
+    ExtraShortcut {
+        context: ShortcutContext::Board2d,
+        menu: "2D board",
+        label: "Close polygon or finish internal line",
+        keys: "Enter",
+    },
+    ExtraShortcut {
+        context: ShortcutContext::Viewport3dSew,
+        menu: "3D view",
+        label: "Flip sewing direction",
+        keys: "F",
+    },
+    ExtraShortcut {
+        context: ShortcutContext::Viewport3dSew,
+        menu: "3D view",
+        label: "Toggle seam easing",
+        keys: "E",
+    },
+    ExtraShortcut {
+        context: ShortcutContext::Viewport3dSew,
+        menu: "3D view",
+        label: "Create seam",
+        keys: "Enter",
+    },
+    ExtraShortcut {
+        context: ShortcutContext::Viewport3dSew,
+        menu: "3D view",
+        label: "Apply chained seam",
+        keys: "Cmd+Enter",
+    },
+    ExtraShortcut {
+        context: ShortcutContext::Viewport3dPlace,
+        menu: "3D view",
+        label: "Switch to Move 3D",
+        keys: "G",
+    },
+    ExtraShortcut {
+        context: ShortcutContext::Viewport3dPlace,
+        menu: "3D view",
+        label: "Switch to Rotate 3D",
+        keys: "R",
+    },
+    ExtraShortcut {
+        context: ShortcutContext::Viewport3dBrush,
+        menu: "3D view",
+        label: "Smaller 3D selection brush",
+        keys: "[",
+    },
+    ExtraShortcut {
+        context: ShortcutContext::Viewport3dBrush,
+        menu: "3D view",
+        label: "Larger 3D selection brush",
+        keys: "]",
+    },
+];
+
 /// `keys` ("Cmd+K") as this platform writes it: with the Mac's symbols on macOS (⌘K), and with
 /// Ctrl outside it, as `egui::Modifiers::command` already presses it there.
 pub(super) fn shown(keys: &str) -> String {
@@ -236,6 +365,91 @@ mod tests {
                     b.mods,
                     b.key
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn zero_shortcut_collisions_within_any_context_and_registry_stays_wired() {
+        use super::super::commands::{CommandId, REGISTRY};
+        use std::collections::BTreeMap;
+
+        #[derive(Clone, Debug, PartialEq, Eq)]
+        enum Owner {
+            Cmd(CommandId),
+            Extra(&'static str),
+        }
+
+        // Every REGISTRY descriptor that declares a shortcut must have an active handler in code.
+        const WIRED_REGISTRY_SHORTCUTS: &[CommandId] = &[
+            CommandId::ToggleSimulation,
+            CommandId::InvertSelection,
+            CommandId::OpenProject,
+            CommandId::SaveProject,
+            CommandId::SaveProjectAs,
+            CommandId::Undo,
+            CommandId::Redo,
+            CommandId::ViewFront,
+            CommandId::ViewBack,
+            CommandId::ViewAvatarRight,
+            CommandId::ViewAvatarLeft,
+            CommandId::ViewTop,
+            CommandId::ViewBottom,
+            CommandId::ViewThreeQuarterRight,
+            CommandId::ViewThreeQuarterLeft,
+            CommandId::FrameView,
+            CommandId::ToggleAvatar,
+            CommandId::ToggleGarment,
+            CommandId::IsolateSelection,
+            CommandId::StrainMap,
+            CommandId::TechnicalView,
+            CommandId::SelectAllPieces,
+            CommandId::CopyPieces,
+            CommandId::PastePieces,
+            CommandId::DeletePieces,
+        ];
+        for desc in REGISTRY {
+            if desc.shortcut.is_some() {
+                assert!(
+                    WIRED_REGISTRY_SHORTCUTS.contains(&desc.id),
+                    "REGISTRY command {:?} advertises shortcut {:?} but is missing from WIRED_REGISTRY_SHORTCUTS",
+                    desc.id,
+                    desc.shortcut
+                );
+            }
+        }
+        for &id in WIRED_REGISTRY_SHORTCUTS {
+            assert!(
+                id.descriptor().shortcut.is_some(),
+                "{id:?} in WIRED_REGISTRY_SHORTCUTS has no shortcut on REGISTRY"
+            );
+        }
+
+        for map in KeymapName::ALL {
+            let mut seen: BTreeMap<(ShortcutContext, String), Owner> = BTreeMap::new();
+            let mut register = |ctx: ShortcutContext, raw_key: &str, owner: Owner| {
+                let norm = raw_key.trim().to_ascii_lowercase();
+                if let Some(prev) = seen.get(&(ctx, norm.clone())) {
+                    assert_eq!(
+                        prev, &owner,
+                        "Shortcut collision in {map:?} [{ctx:?}] for '{raw_key}': {prev:?} vs {owner:?}"
+                    );
+                } else {
+                    seen.insert((ctx, norm), owner);
+                }
+            };
+
+            for desc in REGISTRY {
+                if let Some(s) = desc.shortcut {
+                    register(ShortcutContext::Global, s, Owner::Cmd(desc.id));
+                }
+            }
+            for b in bindings(map) {
+                let key_str = format!("{}{}", b.mods.prefix(), b.key.name());
+                register(ShortcutContext::Global, &key_str, Owner::Cmd(b.command));
+            }
+            for extra in EXTRA_SHORTCUTS {
+                register(extra.context, extra.keys, Owner::Extra(extra.label));
             }
         }
     }

@@ -925,20 +925,24 @@ impl Atelier {
                 }
             }
         }
-        let shortcut = ctx.input_mut(|i| {
-            if i.consume_key(
-                egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
-                egui::Key::S,
-            ) {
-                3
-            } else if i.consume_key(egui::Modifiers::COMMAND, egui::Key::S) {
-                2
-            } else if i.consume_key(egui::Modifiers::COMMAND, egui::Key::O) {
-                1
-            } else {
-                0
-            }
-        });
+        let shortcut = if self.palette.open || self.profiles.open {
+            0
+        } else {
+            ctx.input_mut(|i| {
+                if i.consume_key(
+                    egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+                    egui::Key::S,
+                ) {
+                    3
+                } else if i.consume_key(egui::Modifiers::COMMAND, egui::Key::S) {
+                    2
+                } else if i.consume_key(egui::Modifiers::COMMAND, egui::Key::O) {
+                    1
+                } else {
+                    0
+                }
+            })
+        };
         match shortcut {
             1 => self.open_document(ctx, false),
             2 => {

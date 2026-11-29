@@ -440,9 +440,24 @@ impl Atelier {
         let ui_lang = self.prefs.language;
         ui.separator();
         ui.strong(i18n::tr(ui_lang, "Display"));
+        let avatar_label = format!(
+            "{} · {}",
+            i18n::tr(ui_lang, "Avatar"),
+            self.tool_keys(commands::CommandId::ToggleAvatar)
+        );
+        let garment_label = format!(
+            "{} · {}",
+            i18n::tr(ui_lang, "Garment"),
+            self.tool_keys(commands::CommandId::ToggleGarment)
+        );
+        let strain_label = format!(
+            "{} · {}",
+            i18n::tr(ui_lang, "Strain map"),
+            self.tool_keys(commands::CommandId::StrainMap)
+        );
         let display = &mut self.prefs.garment_display;
         ui.horizontal(|ui| {
-            ui.checkbox(&mut display.avatar, i18n::tr(ui_lang, "Avatar · Shift+A"));
+            ui.checkbox(&mut display.avatar, avatar_label);
             ui.color_edit_button_srgb(&mut display.avatar_color)
                 .on_hover_text(i18n::tr(ui_lang, "Avatar colour"));
             for (name, linear) in [
@@ -462,7 +477,7 @@ impl Atelier {
             ui_lang,
             "The avatar's skin, eyes and hair, where it has them (library and MakeHuman avatars)",
         ));
-        ui.checkbox(&mut display.garment, i18n::tr(ui_lang, "Garment · Shift+C"));
+        ui.checkbox(&mut display.garment, garment_label);
         ui.checkbox(
             &mut display.piece_colors,
             i18n::tr(ui_lang, "Random piece colours"),
@@ -476,7 +491,7 @@ impl Atelier {
             i18n::tr(ui_lang, "Tint frozen and deactivated pieces"),
         );
         ui.horizontal(|ui| {
-            ui.checkbox(&mut self.heat, i18n::tr(ui_lang, "Strain map · Alt+7"));
+            ui.checkbox(&mut self.heat, strain_label);
             ui.add(
                 egui::DragValue::new(&mut display.strain_max_percent)
                     .range(STRAIN_MAX_PERCENT)
@@ -894,16 +909,49 @@ impl Atelier {
         }
     }
 
-    /// The same capsules for the 2D pattern view: pattern information, the board, rulers and
-    /// guides, snapping and locking. `rect` is the board canvas; the capsules clear the rulers
-    /// when those are shown.
-    pub(super) fn board_display_overlay(&mut self, ctx: &egui::Context, rect: egui::Rect) {
-        let inset = if self.rulers_active() { 18. + 8. } else { 10. };
-        self.display_capsules(
-            ctx,
-            "board_display_overlay",
-            rect.min + egui::vec2(inset, inset),
-            &BOARD_DISPLAY_GROUPS,
+    /// Vertical icon rail docked to the right edge of the 2D pattern board: pattern
+    /// information, board surface, rulers and guides, snapping and locking. Sitting outside
+    /// the canvas keeps the whole drawing surface unobstructed.
+    pub(super) fn board_display_rail(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        rail: egui::Rect,
+    ) {
+        if rail.width() < 20. || rail.height() < 20. {
+            return;
+        }
+        let visuals = ui.visuals().clone();
+        let painter = ui.painter();
+        painter.rect_filled(rail, 0., visuals.panel_fill);
+        painter.line_segment(
+            [rail.left_top(), rail.left_bottom()],
+            egui::Stroke::new(1., visuals.widgets.noninteractive.bg_stroke.color),
+        );
+        let inner = rail.shrink2(egui::vec2(4., 8.));
+        let ui_lang = self.prefs.language;
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(inner)
+                .layout(egui::Layout::top_down(egui::Align::Center)),
+            |ui| {
+                ui.spacing_mut().item_spacing.y = 4.;
+                for (gi, group) in BOARD_DISPLAY_GROUPS.iter().enumerate() {
+                    if gi > 0 {
+                        ui.add_space(3.);
+                        let (sep, _) =
+                            ui.allocate_exact_size(egui::vec2(22., 1.), egui::Sense::hover());
+                        ui.painter().line_segment(
+                            [sep.left_center(), sep.right_center()],
+                            egui::Stroke::new(1., visuals.widgets.noninteractive.bg_stroke.color),
+                        );
+                        ui.add_space(3.);
+                    }
+                    for menu in group.iter() {
+                        self.display_menu(ui, ctx, menu, ui_lang);
+                    }
+                }
+            },
         );
     }
 
@@ -960,7 +1008,7 @@ impl Atelier {
             ViewToggle::Lengths2d => pattern.lengths,
             ViewToggle::Measurements2d => pattern.measurements,
             ViewToggle::BoardGrid => pattern.grid,
-            ViewToggle::WhiteSheet => pattern.white_sheet,
+            ViewToggle::PaperBoard => pattern.paper,
             ViewToggle::Silhouette => pattern.silhouette,
             ViewToggle::Rulers => pattern.rulers,
             ViewToggle::Guides => pattern.guides,
@@ -991,7 +1039,7 @@ impl Atelier {
             ViewToggle::Lengths2d => pattern.lengths = !pattern.lengths,
             ViewToggle::Measurements2d => pattern.measurements = !pattern.measurements,
             ViewToggle::BoardGrid => pattern.grid = !pattern.grid,
-            ViewToggle::WhiteSheet => pattern.white_sheet = !pattern.white_sheet,
+            ViewToggle::PaperBoard => pattern.paper = !pattern.paper,
             ViewToggle::Silhouette => pattern.silhouette = !pattern.silhouette,
             ViewToggle::Rulers => pattern.rulers = !pattern.rulers,
             ViewToggle::Guides => pattern.guides = !pattern.guides,
@@ -1099,7 +1147,7 @@ enum ViewToggle {
     Lengths2d,
     Measurements2d,
     BoardGrid,
-    WhiteSheet,
+    PaperBoard,
     Silhouette,
     Rulers,
     Guides,
@@ -1241,12 +1289,12 @@ mod display_groups {
             icon: Icon::Page,
             title: "Pattern board",
             items: &[
-                View(ViewToggle::WhiteSheet, Icon::Page, "White sheet"),
+                View(ViewToggle::PaperBoard, Icon::Page, "Paper / cutting table"),
                 View(ViewToggle::BoardGrid, Icon::Grid, "Grid"),
                 View(ViewToggle::Silhouette, Icon::Avatar, "Avatar silhouette"),
             ],
             lit_by: &[],
-            lit_views: &[ViewToggle::WhiteSheet],
+            lit_views: &[ViewToggle::PaperBoard],
         },
         DisplayMenu {
             icon: Icon::RulerCorner,
@@ -1462,5 +1510,59 @@ mod tests {
         display.strain_max_percent = 1e6;
         display.sanitize();
         assert_eq!(display.strain_max_percent, 200.);
+    }
+
+    #[test]
+    fn board_display_rail_and_popups_keep_contrast_in_light_and_dark_themes() {
+        use super::super::board_display::{composite_over, contrast_ratio};
+        use super::super::settings::{Preferences, ThemeChoice, apply};
+
+        for theme in [ThemeChoice::Light, ThemeChoice::Dark] {
+            let ctx = egui::Context::default();
+            let prefs = Preferences {
+                theme,
+                ..Preferences::default()
+            };
+            apply(&ctx, &prefs);
+            let egui_theme = match theme {
+                ThemeChoice::Light => egui::Theme::Light,
+                ThemeChoice::Dark => egui::Theme::Dark,
+            };
+            let visuals = &ctx.style_of(egui_theme).visuals;
+
+            // Rail background, separator, hover fill, and active fuchsia icon/tint
+            let rail_bg = visuals.panel_fill;
+            let sep = composite_over(visuals.widgets.noninteractive.bg_stroke.color, rail_bg);
+            let hover_bg = composite_over(visuals.widgets.hovered.bg_fill, rail_bg);
+            let accent = super::super::workspace::accent(visuals);
+            let active_bg = composite_over(accent.gamma_multiply(0.16), rail_bg);
+
+            assert_ne!(sep, rail_bg, "{theme:?}: rail separator invisible");
+            assert_ne!(hover_bg, rail_bg, "{theme:?}: rail hover fill invisible");
+            assert!(
+                contrast_ratio(visuals.text_color(), hover_bg) >= 7.0,
+                "{theme:?}: hovered icon contrast"
+            );
+            assert!(
+                contrast_ratio(accent, active_bg) >= 3.8,
+                "{theme:?}: active fuchsia accent contrast={}",
+                contrast_ratio(accent, active_bg)
+            );
+
+            // Popup legibility (panel surface, primary text, weak shortcut text, active checkmark)
+            let popup_bg = visuals.window_fill;
+            assert!(
+                contrast_ratio(visuals.text_color(), popup_bg) >= 7.0,
+                "{theme:?}: popup text contrast"
+            );
+            assert!(
+                contrast_ratio(visuals.weak_text_color(), popup_bg) >= 4.5,
+                "{theme:?}: popup weak text contrast"
+            );
+            assert!(
+                contrast_ratio(accent, popup_bg) >= 4.5,
+                "{theme:?}: popup check accent contrast"
+            );
+        }
     }
 }
