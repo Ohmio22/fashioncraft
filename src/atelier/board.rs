@@ -1487,6 +1487,215 @@ impl Atelier {
         }
     }
 
+    /// Each piece's extent on the board, metres: its cutting line when it has one, else its
+    /// outline, turned and placed as the board draws it.
+    fn board_piece_boxes(&self) -> Vec<[DVec2; 2]> {
+        (0..self.project.template.panels.len())
+            .filter_map(|i| {
+                let panel = &self.project.template.panels[i];
+                let ring = match self.board_polygon(i) {
+                    Some(poly) => match poly.cutting_contour().ok().flatten() {
+                        Some(contour) => contour.outer,
+                        None => poly.outer_points().ok()?,
+                    },
+                    None => {
+                        let (lo, hi) = outline_bounds(panel);
+                        vec![lo, DVec2::new(hi.x, lo.y), hi, DVec2::new(lo.x, hi.y)]
+                    }
+                };
+                let (origin, angle) = (self.board_origin(i), self.board_angle(i));
+                let placed: Vec<DVec2> = ring
+                    .iter()
+                    .map(|p| origin + authoring::rotate_2d(*p, angle))
+                    .collect();
+                fashioncraft::authoring::arrange2d::bounds(&placed).map(|(lo, hi)| [lo, hi])
+            })
+            .collect()
+    }
+
+    /// The 1:1 print tiles over the board: the pages the pieces print on as arranged here,
+    /// named A1, B1…, with their margins, registration marks where pages meet, matching
+    /// diamonds on joined edges and one 100 mm test square. Pages with no piece are drawn
+    /// faint: the print leaves them out. Presentation only.
+    fn paint_print_tiles(
+        &self,
+        painter: &egui::Painter,
+        rect: egui::Rect,
+        colors: &super::board_display::BoardColors,
+    ) {
+        use super::board_display::{TILE_TEST_SQUARE_M, page_used, test_square_corner, tile_name};
+        let display = self.prefs.pattern_display;
+        let pieces = self.board_piece_boxes();
+        let Some((lo, hi)) = pieces
+            .iter()
+            .map(|b| (b[0], b[1]))
+            .reduce(|(a, b), (c, d)| (a.min(c), b.max(d)))
+        else {
+            return;
+        };
+        let Some(grid) =
+            super::board_display::tile_grid(lo, hi, display.print_paper, display.print_landscape)
+        else {
+            return;
+        };
+        let board = &self.authoring.board;
+        let ui_lang = self.prefs.language;
+        let screen = |p: DVec2| board.screen(rect, p);
+        let quad = |[a, b]: [DVec2; 2]| {
+            vec![
+                screen(a),
+                screen(DVec2::new(b.x, a.y)),
+                screen(b),
+                screen(DVec2::new(a.x, b.y)),
+            ]
+        };
+        // The paper: the pages' printable areas inside a band of margin all round.
+        let whole = [
+            grid.page(0, 0)[0],
+            grid.page(grid.rows - 1, grid.columns - 1)[1],
+        ];
+        let paper = [
+            whole[0] - DVec2::splat(grid.margin),
+            whole[1] + DVec2::splat(grid.margin),
+        ];
+        painter.add(egui::Shape::convex_polygon(
+            quad(paper),
+            colors.sheet,
+            Stroke::new(1., colors.sheet_line.gamma_multiply(0.5)),
+        ));
+        let px = f64::from(board.scale);
+        let mut used_pages = 0;
+        let mut first_used = None;
+        for row in 0..grid.rows {
+            for column in 0..grid.columns {
+                let page = grid.page(row, column);
+                let used = page_used(page, &pieces);
+                if used {
+                    used_pages += 1;
+                    if first_used.is_none() {
+                        first_used = Some(page);
+                    }
+                }
+                let line = if used {
+                    colors.sheet_line
+                } else {
+                    colors.sheet_line.gamma_multiply(0.4)
+                };
+                let corners = quad(page);
+                let mut closed = corners.clone();
+                closed.push(corners[0]);
+                painter.add(egui::Shape::line(closed, Stroke::new(1., line)));
+                // The page name in its top-left corner, while there is room to read it.
+                if grid.tile.min_element() * px >= 40. {
+                    painter.text(
+                        screen(page[0]) + Vec2::new(4., 3.),
+                        egui::Align2::LEFT_TOP,
+                        tile_name(row, column),
+                        egui::FontId::monospace(9.5),
+                        if used {
+                            colors.sheet_mark
+                        } else {
+                            colors.sheet_mark.gamma_multiply(0.5)
+                        },
+                    );
+                }
+            }
+        }
+        // Registration marks where pages meet, and a diamond at the middle of every joined
+        // edge, as the printed pages carry to be butted together.
+        if grid.tile.min_element() * px >= 24. {
+            let stroke = Stroke::new(1., colors.sheet_mark);
+            for row in 0..=grid.rows {
+                for column in 0..=grid.columns {
+                    let at =
+                        screen(grid.origin + DVec2::new(column as f64, row as f64) * grid.tile);
+                    painter.circle_stroke(at, 3.5, stroke);
+                    painter.line_segment([at - Vec2::new(6., 0.), at + Vec2::new(6., 0.)], stroke);
+                    painter.line_segment([at - Vec2::new(0., 6.), at + Vec2::new(0., 6.)], stroke);
+                }
+            }
+            let diamond = |at: egui::Pos2| {
+                painter.add(egui::Shape::convex_polygon(
+                    vec![
+                        at - Vec2::new(0., 4.5),
+                        at + Vec2::new(4.5, 0.),
+                        at + Vec2::new(0., 4.5),
+                        at - Vec2::new(4.5, 0.),
+                    ],
+                    colors.background,
+                    stroke,
+                ));
+            };
+            for row in 0..grid.rows {
+                for column in 1..grid.columns {
+                    diamond(screen(
+                        grid.origin + DVec2::new(column as f64, row as f64 + 0.5) * grid.tile,
+                    ));
+                }
+            }
+            for row in 1..grid.rows {
+                for column in 0..grid.columns {
+                    diamond(screen(
+                        grid.origin + DVec2::new(column as f64 + 0.5, row as f64) * grid.tile,
+                    ));
+                }
+            }
+        }
+        // One 100 mm test square on the first page used, in its freest corner, with its
+        // halves marked: measured on the print, it must be 100 mm.
+        if let Some(page) = first_used
+            && let Some(at) = test_square_corner(page, TILE_TEST_SQUARE_M, 0.004, &pieces)
+            && TILE_TEST_SQUARE_M * px >= 30.
+        {
+            let side = TILE_TEST_SQUARE_M;
+            let stroke = Stroke::new(1.25, colors.sheet_mark);
+            let mut closed = quad([at, at + DVec2::splat(side)]);
+            closed.push(closed[0]);
+            painter.add(egui::Shape::line(closed, stroke));
+            let half = at + DVec2::splat(side * 0.5);
+            painter.add(egui::Shape::line(
+                vec![
+                    screen(DVec2::new(at.x, half.y)),
+                    screen(half),
+                    screen(DVec2::new(half.x, at.y)),
+                ],
+                Stroke::new(1., colors.sheet_mark),
+            ));
+            painter.text(
+                screen(at + DVec2::new(side * 0.75, side * 0.75)),
+                egui::Align2::CENTER_CENTER,
+                "100 mm",
+                egui::FontId::monospace(10.),
+                colors.sheet_mark,
+            );
+        }
+        // What the tiles are, above their top-left corner.
+        let orientation = if display.print_landscape {
+            i18n::tr(ui_lang, "landscape")
+        } else {
+            i18n::tr(ui_lang, "portrait")
+        };
+        let pages = if ui_lang == i18n::Language::Spanish {
+            format!("{used_pages} de {} páginas", grid.rows * grid.columns)
+        } else {
+            format!("{used_pages} of {} pages", grid.rows * grid.columns)
+        };
+        paint_pill(
+            painter,
+            colors,
+            screen(paper[0]) + Vec2::new(0., -6.),
+            egui::Align2::LEFT_BOTTOM,
+            format!(
+                "{} · {orientation} · {} × {} · {pages} · 1:1",
+                i18n::tr(ui_lang, display.print_paper.label()),
+                grid.columns,
+                grid.rows
+            ),
+            colors.sheet_line,
+            colors.pill_text,
+        );
+    }
+
     /// What an empty board offers: how to start a pattern, with the active keyboard map's
     /// keys. Presentation only; the hints name tools and menus that exist.
     fn paint_empty_board(
@@ -2014,6 +2223,26 @@ impl Atelier {
             ui.checkbox(&mut display.silhouette, i18n::tr(ui_lang, "Avatar silhouette")).on_hover_text(
                 i18n::tr(ui_lang, "Front view of the avatar behind the pieces, lined up with the first piece that faces the front"),
             );
+            ui.checkbox(&mut display.print_tiles, i18n::tr(ui_lang, "Print tiles 1:1")).on_hover_text(
+                i18n::tr(ui_lang, "The pages the pieces print on at actual size, as arranged on the board: page names, margins, registration marks and a 100 mm test square. The saved PDF lays the pieces out on its own sheet."),
+            );
+            if display.print_tiles {
+                ui.horizontal(|ui| {
+                    ui.add_space(18.);
+                    for paper in super::board_display::TilePaper::ALL {
+                        ui.selectable_value(
+                            &mut display.print_paper,
+                            paper,
+                            i18n::tr(ui_lang, paper.label()),
+                        );
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.add_space(18.);
+                    ui.selectable_value(&mut display.print_landscape, false, i18n::tr(ui_lang, "Portrait"));
+                    ui.selectable_value(&mut display.print_landscape, true, i18n::tr(ui_lang, "Landscape"));
+                });
+            }
             self.lock_controls(ui);
             self.guide_display_controls(ui);
             self.media_controls(ui);
@@ -3469,6 +3698,9 @@ impl Atelier {
                     );
                 }
             }
+        }
+        if display.print_tiles {
+            self.paint_print_tiles(&painter, rect, &colors);
         }
         if let Some(heights) = body_levels {
             self.paint_body_levels(&painter, rect, heights);

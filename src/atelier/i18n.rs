@@ -1486,6 +1486,14 @@ fn spanish(text: &str) -> Option<&'static str> {
         "On fold" => "Al doblez",
         "Fold edge missing" => "Falta el borde de doblez",
         "Start a pattern" => "Empieza un patrón",
+        "Print tiles 1:1" => "Mosaico de impresión 1:1",
+        "The pages the pieces print on at actual size, as arranged on the board: page names, margins, registration marks and a 100 mm test square. The saved PDF lays the pieces out on its own sheet." => {
+            "Las hojas en las que se imprimen las piezas a tamaño real, tal como están en el tablero: nombres de hoja, márgenes, marcas de registro y un cuadro de prueba de 100 mm. El PDF guardado coloca las piezas en su propio pliego."
+        }
+        "Portrait" => "Vertical",
+        "Landscape" => "Horizontal",
+        "portrait" => "vertical",
+        "landscape" => "horizontal",
         "15° steps" => "pasos de 15°",
         "no snapping" => "sin imán",
         "last point" => "último punto",

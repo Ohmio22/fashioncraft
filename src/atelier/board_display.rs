@@ -9,6 +9,7 @@ use fashioncraft::{
     garment::{
         curves, markings,
         polygon::PolygonPattern,
+        print_pdf::{PAGE_MARGIN_MM, Paper},
         template::{CutInfo, Placement},
     },
 };
@@ -49,6 +50,45 @@ pub(super) struct PatternDisplay {
     /// The dashed guide lines between the sewn sides of every seam. Off by default: the chips
     /// pair the edges, and the chosen or hovered seam always shows its lines.
     pub(super) seam_lines: bool,
+    /// The pages of a 1:1 print over the board: the pieces as arranged, tiled on the paper
+    /// below, with page names, margins, registration marks and a 100 mm test square.
+    pub(super) print_tiles: bool,
+    /// The paper of the print tiles.
+    pub(super) print_paper: TilePaper,
+    /// Print tiles on landscape pages.
+    pub(super) print_landscape: bool,
+}
+
+/// The cut sheets the board's print tiles can show, from a home printer to a print shop.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum TilePaper {
+    #[default]
+    A4,
+    Letter,
+    A3,
+    A0,
+}
+
+impl TilePaper {
+    pub(super) const ALL: [Self; 4] = [Self::A4, Self::Letter, Self::A3, Self::A0];
+    /// The print's paper, whose size the tiles use.
+    pub(super) fn paper(self) -> Paper {
+        match self {
+            Self::A4 => Paper::A4,
+            Self::Letter => Paper::Letter,
+            Self::A3 => Paper::A3,
+            Self::A0 => Paper::A0,
+        }
+    }
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::A4 => "A4",
+            Self::Letter => "Letter",
+            Self::A3 => "A3",
+            Self::A0 => "A0",
+        }
+    }
 }
 
 /// The board's colours for one surface: background, the three grid levels, piece fills and
@@ -88,6 +128,10 @@ pub(super) struct BoardColors {
     pub(super) pill_text: Color32,
     /// A seam whose sides differ in length.
     pub(super) warn: Color32,
+    /// Print tiles: the paper, the trim frames and the page names and marks.
+    pub(super) sheet: Color32,
+    pub(super) sheet_line: Color32,
+    pub(super) sheet_mark: Color32,
 }
 
 /// Selection fuchsia.
@@ -134,6 +178,9 @@ impl PatternDisplay {
                 pill_stroke: tint(20, 21, 25, 0.2),
                 pill_text: Color32::from_rgb(0x17, 0x18, 0x1b),
                 warn: Color32::from_rgb(0xb0, 0x74, 0x00),
+                sheet: tint(255, 255, 255, 0.45),
+                sheet_line: Color32::from_rgb(0xb6, 0xb9, 0xc0),
+                sheet_mark: Color32::from_rgb(0x6f, 0x73, 0x7b),
             }
         } else {
             BoardColors {
@@ -161,6 +208,9 @@ impl PatternDisplay {
                 pill_stroke: tint(255, 255, 255, 0.13),
                 pill_text: Color32::from_rgb(0xe3, 0xe3, 0xe6),
                 warn: Color32::from_rgb(0xff, 0xc1, 0x4d),
+                sheet: tint(251, 250, 247, 0.035),
+                sheet_line: tint(255, 255, 255, 0.26),
+                sheet_mark: Color32::from_rgb(0x8d, 0x8f, 0x97),
             }
         }
     }
@@ -209,6 +259,9 @@ impl Default for PatternDisplay {
             grain: true,
             seam_chips: true,
             seam_lines: false,
+            print_tiles: false,
+            print_paper: TilePaper::A4,
+            print_landscape: false,
         }
     }
 }
@@ -671,6 +724,125 @@ pub(super) fn clip_segment(rect: Rect, a: Pos2, b: Pos2) -> Option<[Pos2; 2]> {
         }
     }
     (t0.is_finite() && t1.is_finite()).then(|| [a + d * t0, a + d * t1])
+}
+
+/// Side of the test square the print tiles show, metres.
+pub(super) const TILE_TEST_SQUARE_M: f64 = 0.1;
+
+/// The pages of a 1:1 print over a board extent, in board metres: adjacent printable areas
+/// (each page less its margins, which are trimmed off before the pages are butted together)
+/// from the extent's top-left corner, as the print tiles its sheet.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct TileGrid {
+    pub(super) origin: DVec2,
+    /// Printable area of one page.
+    pub(super) tile: DVec2,
+    /// The paper margin around it.
+    pub(super) margin: f64,
+    pub(super) rows: usize,
+    pub(super) columns: usize,
+}
+
+/// Most pages the board draws: past this the tiles would be a grey wash.
+pub(super) const MAX_TILES: usize = 2500;
+
+impl TileGrid {
+    /// Page `row`, `column` as a rectangle of board metres.
+    pub(super) fn page(&self, row: usize, column: usize) -> [DVec2; 2] {
+        let lo = self.origin + DVec2::new(column as f64, row as f64) * self.tile;
+        [lo, lo + self.tile]
+    }
+}
+
+/// The page grid for pieces spanning `lo`–`hi` (board metres) on `paper`, portrait or
+/// `landscape`, with the print's page margin. None for an empty or unbounded extent or one
+/// needing more than [`MAX_TILES`] pages.
+pub(super) fn tile_grid(
+    lo: DVec2,
+    hi: DVec2,
+    paper: TilePaper,
+    landscape: bool,
+) -> Option<TileGrid> {
+    let size = paper.paper().size_mm()?;
+    let size = if landscape {
+        DVec2::new(size.y, size.x)
+    } else {
+        size
+    };
+    let tile = (size - DVec2::splat(2. * PAGE_MARGIN_MM)) / 1000.;
+    let extent = hi - lo;
+    if !lo.is_finite() || !extent.is_finite() || extent.min_element() < 0. {
+        return None;
+    }
+    let count = |length: f64, step: f64| (length / step - 1e-9).ceil().max(1.);
+    let (columns, rows) = (count(extent.x, tile.x), count(extent.y, tile.y));
+    if columns * rows > MAX_TILES as f64 {
+        return None;
+    }
+    Some(TileGrid {
+        origin: lo,
+        tile,
+        margin: PAGE_MARGIN_MM / 1000.,
+        rows: rows as usize,
+        columns: columns as usize,
+    })
+}
+
+/// A page's name as the print writes it: its row as letters (A, B, … Z, AA, …) and its
+/// column from 1, so the top-left page is A1.
+pub(super) fn tile_name(row: usize, column: usize) -> String {
+    let mut letters = vec![];
+    let mut r = row;
+    loop {
+        letters.push(b'A' + (r % 26) as u8);
+        if r < 26 {
+            break;
+        }
+        r = r / 26 - 1;
+    }
+    letters.reverse();
+    format!("{}{}", String::from_utf8_lossy(&letters), column + 1)
+}
+
+/// Whether the rectangles `a` and `b` (min, max) overlap.
+fn overlaps(a: [DVec2; 2], b: [DVec2; 2]) -> bool {
+    a[0].x < b[1].x && a[1].x > b[0].x && a[0].y < b[1].y && a[1].y > b[0].y
+}
+
+/// Whether a page holds any of the pieces' boxes: the print leaves empty pages out.
+pub(super) fn page_used(page: [DVec2; 2], pieces: &[[DVec2; 2]]) -> bool {
+    pieces.iter().any(|p| overlaps(page, *p))
+}
+
+/// Where a square of `side` goes inside `page`, `inset` from its edges: the first corner
+/// (bottom right, bottom left, top right, top left) clear of the pieces, else bottom right,
+/// as the print places its test square. Its min corner; none when it does not fit.
+pub(super) fn test_square_corner(
+    page: [DVec2; 2],
+    side: f64,
+    inset: f64,
+    pieces: &[[DVec2; 2]],
+) -> Option<DVec2> {
+    let [lo, hi] = page;
+    if hi.x - lo.x < side + 2. * inset || hi.y - lo.y < side + 2. * inset {
+        return None;
+    }
+    let corners = [
+        DVec2::new(hi.x - inset - side, hi.y - inset - side),
+        DVec2::new(lo.x + inset, hi.y - inset - side),
+        DVec2::new(hi.x - inset - side, lo.y + inset),
+        DVec2::new(lo.x + inset, lo.y + inset),
+    ];
+    Some(
+        corners
+            .into_iter()
+            .find(|c| {
+                !pieces
+                    .iter()
+                    .any(|p| overlaps([*c, *c + DVec2::splat(side)], *p))
+            })
+            .unwrap_or(corners[0]),
+    )
 }
 
 /// Depth of the fold bracket from the fold line, screen pixels.
@@ -1290,5 +1462,95 @@ mod tests {
         assert!(a.distance(Pos2::new(0., 0.)) < 1e-4 && b.distance(Pos2::new(50., 50.)) < 1e-4);
         assert!(clip_segment(rect, Pos2::new(-10., 60.), Pos2::new(200., 60.)).is_none());
         assert!(clip_segment(rect, Pos2::new(120., -10.), Pos2::new(130., 80.)).is_none());
+    }
+
+    #[test]
+    fn print_tiles_cover_the_pieces_with_printable_areas_of_the_paper() {
+        let (lo, hi) = (DVec2::new(-0.2, 0.1), DVec2::new(0.6, 0.7));
+        let grid = tile_grid(lo, hi, TilePaper::A4, false).unwrap();
+        // A4 portrait less a 10 mm margin all round: 190 × 277 mm per page.
+        assert!((grid.tile - DVec2::new(0.19, 0.277)).abs().max_element() < 1e-12);
+        assert_eq!((grid.columns, grid.rows), (5, 3));
+        assert_eq!(grid.origin, lo);
+        assert!((grid.margin - 0.01).abs() < 1e-12);
+        // The pages butt together and cover the extent, with less than a page to spare.
+        let [first, _] = grid.page(0, 0);
+        let [_, last] = grid.page(grid.rows - 1, grid.columns - 1);
+        assert_eq!(first, lo);
+        assert!(last.x >= hi.x && last.y >= hi.y);
+        assert!(last.x - hi.x < grid.tile.x && last.y - hi.y < grid.tile.y);
+        assert_eq!(grid.page(1, 2)[0], grid.page(0, 1)[1]);
+        // Landscape swaps the page; an exact fit takes no extra page.
+        let wide = tile_grid(lo, lo + DVec2::new(0.554, 0.19), TilePaper::A4, true).unwrap();
+        assert!((wide.tile - DVec2::new(0.277, 0.19)).abs().max_element() < 1e-12);
+        assert_eq!((wide.columns, wide.rows), (2, 1));
+        // A0 holds what A4 tiles in fifteen pages on one.
+        let a0 = tile_grid(lo, hi, TilePaper::A0, false).unwrap();
+        assert_eq!((a0.columns, a0.rows), (1, 1));
+        // Letter is narrower than A4 is tall: its own size, from the print's table.
+        let letter = tile_grid(lo, hi, TilePaper::Letter, false).unwrap();
+        assert!((letter.tile.x - 0.1959).abs() < 1e-12);
+        assert!(tile_grid(lo, lo + DVec2::splat(100.), TilePaper::A4, false).is_none());
+        assert!(tile_grid(lo, lo - DVec2::splat(0.1), TilePaper::A4, false).is_none());
+        assert!(tile_grid(DVec2::NAN, hi, TilePaper::A4, false).is_none());
+    }
+
+    #[test]
+    fn pages_are_named_by_row_letter_and_column_number() {
+        assert_eq!(tile_name(0, 0), "A1");
+        assert_eq!(tile_name(1, 0), "B1");
+        assert_eq!(tile_name(0, 4), "A5");
+        assert_eq!(tile_name(25, 9), "Z10");
+        assert_eq!(tile_name(26, 0), "AA1");
+        assert_eq!(tile_name(27, 1), "AB2");
+        assert_eq!(tile_name(701, 0), "ZZ1");
+        assert_eq!(tile_name(702, 0), "AAA1");
+    }
+
+    #[test]
+    fn the_test_square_takes_the_first_free_corner_of_its_page() {
+        let page = [DVec2::ZERO, DVec2::new(0.19, 0.277)];
+        let side = TILE_TEST_SQUARE_M;
+        // Nothing on the page: bottom right.
+        let at = test_square_corner(page, side, 0.004, &[]).unwrap();
+        assert!((at - DVec2::new(0.086, 0.173)).abs().max_element() < 1e-12);
+        // A piece over the bottom half: the top right corner instead.
+        let piece = [DVec2::new(-0.1, 0.15), DVec2::new(0.3, 0.4)];
+        let at = test_square_corner(page, side, 0.004, &[piece]).unwrap();
+        assert!((at - DVec2::new(0.086, 0.004)).abs().max_element() < 1e-12);
+        // Covered everywhere: bottom right still, as the print does.
+        let all = [DVec2::splat(-1.), DVec2::splat(1.)];
+        let at = test_square_corner(page, side, 0.004, &[all]).unwrap();
+        assert!((at - DVec2::new(0.086, 0.173)).abs().max_element() < 1e-12);
+        assert!(test_square_corner([DVec2::ZERO, DVec2::splat(0.05)], side, 0.004, &[]).is_none());
+        // Only pages that hold a piece are used.
+        assert!(page_used(page, &[piece]));
+        assert!(!page_used(page, &[[DVec2::splat(0.5), DVec2::splat(0.6)]]));
+    }
+
+    #[test]
+    fn older_preferences_load_with_the_print_tiles_off() {
+        let old: PatternDisplay = serde_json::from_str(r#"{"names":true,"grid":false}"#).unwrap();
+        assert!(!old.print_tiles);
+        assert_eq!(old.print_paper, TilePaper::A4);
+        assert!(!old.grid);
+        let mut display = PatternDisplay {
+            print_tiles: true,
+            print_paper: TilePaper::A3,
+            print_landscape: true,
+            ..PatternDisplay::default()
+        };
+        let back: PatternDisplay =
+            serde_json::from_str(&serde_json::to_string(&display).unwrap()).unwrap();
+        assert_eq!(back, display);
+        display.print_paper = TilePaper::Letter;
+        assert!(
+            serde_json::to_string(&display)
+                .unwrap()
+                .contains("\"letter\"")
+        );
+        for paper in TilePaper::ALL {
+            assert!(paper.paper().size_mm().is_some(), "{}", paper.label());
+        }
     }
 }
