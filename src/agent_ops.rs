@@ -1351,7 +1351,7 @@ mod tests {
     }
 
     #[test]
-    fn a_point_splits_a_free_segment_and_sewn_ones_are_refused() {
+    fn a_point_splits_free_and_sewn_segments_alike() {
         let t = shirt();
         let n = t.panels[0].polygon.as_ref().unwrap().points.len();
         let after = applied(
@@ -1363,13 +1363,26 @@ mod tests {
             after.panels[0].polygon.as_ref().unwrap().points.len(),
             n + 1
         );
+        // A sewn segment splits too: its seam runs over both halves, as long as before.
         let sewn = plan(
             &t,
             "add_point",
             &json!({"piece": "front", "segment": "side-right"}),
         )
         .unwrap();
-        assert!(authoring::apply(&t, sewn.command).is_err());
+        let split = authoring::apply(&t, sewn.command).unwrap().template;
+        let lengths = |t: &GarmentTemplate| {
+            crate::garment::seam::audit::report(t)
+                .unwrap()
+                .seams
+                .iter()
+                .map(|s| s.lengths_m.unwrap())
+                .collect::<Vec<_>>()
+        };
+        for (a, b) in lengths(&t).iter().zip(lengths(&split)) {
+            assert!((a[0] - b[0]).abs() < 1e-9 && (a[1] - b[1]).abs() < 1e-9);
+        }
+        assert_eq!(t.seams.len(), split.seams.len());
     }
 
     #[test]

@@ -669,3 +669,199 @@ pub fn graphics_shown(
     }
     out
 }
+
+// ----- Carrying rules through outline topology edits -----
+//
+// A contour point is named by the boundary that starts at it, so splitting a boundary, joining
+// two or cutting a dart into one creates or removes point names. These keep every size's outline
+// where it was wherever that can be exact, and say where it cannot.
+
+/// A rule with every growth multiplied by `k`.
+fn scaled(rule: &super::Rule, k: f64) -> super::Rule {
+    super::Rule {
+        deltas: rule
+            .deltas
+            .iter()
+            .map(|(s, d)| (s.clone(), *d * k))
+            .collect(),
+        step: rule.step.map(|s| s * k),
+    }
+}
+
+/// The rules and size group of `panel`, when it has rules to carry.
+fn rules_of<'a>(grading: &'a mut Grading, panel: &str) -> Option<(&'a mut PanelRules, SizeGroup)> {
+    let group = grading.group_of(panel)?.clone();
+    let rules = grading.panels.get_mut(panel).filter(|r| !r.is_empty())?;
+    Some((rules, group))
+}
+
+/// A rule giving each size of `group` the growth `growth(size)`; `None` when all are zero.
+fn explicit(
+    group: &SizeGroup,
+    mut growth: impl FnMut(&str) -> Result<DVec2, String>,
+) -> Result<Option<super::Rule>, String> {
+    let mut deltas = BTreeMap::new();
+    for size in group.sizes.iter().filter(|s| !group.is_base(&s.id)) {
+        let d = growth(&size.id)?;
+        if d != DVec2::ZERO {
+            deltas.insert(size.id.clone(), d);
+        }
+    }
+    Ok((!deltas.is_empty()).then_some(super::Rule { deltas, step: None }))
+}
+
+/// Forget rules left on a boundary name that no longer exists, before the name is reused.
+fn forget(rules: &mut PanelRules, name: &str) {
+    rules.points.remove(name);
+    rules.curves.remove(name);
+    rules.proportional.remove(name);
+    rules.notches.retain(|n| n.edge != name);
+}
+
+/// Rules after a point is inserted at cubic parameter `u` (the share of length on a straight
+/// boundary) of boundary `edge` of `poly`, the outline before the insertion; the new point
+/// starts boundary `name`.
+///
+/// On a straight boundary the new point is proportional, which puts it exactly where the
+/// boundary goes in every size. On a curve between two grade points it becomes a grade point
+/// growing to where the graded curve passes at `u`, and the curve rule is shared between the two
+/// halves (`u²` and `(1-u)²` of it), so each size's outline is the same curve split in two. On a
+/// curve next to a proportional point it is proportional too, so the proportional points keep
+/// their growth; then the halves follow the graded curve only approximately.
+pub fn rules_after_split(
+    grading: &mut Grading,
+    panel: &str,
+    poly: &PolygonPattern,
+    edge: &str,
+    name: &str,
+    u: f64,
+    curved: bool,
+) -> Result<(), String> {
+    let Some((rules, group)) = rules_of(grading, panel) else {
+        return Ok(());
+    };
+    forget(rules, name);
+    let n = poly.points.len();
+    let i = poly
+        .edges
+        .iter()
+        .position(|e| e == edge)
+        .ok_or("Boundary not found")?;
+    let j = (i + 1) % n;
+    let proportional_end =
+        rules.proportional.contains(edge) || rules.proportional.contains(&poly.edges[j]);
+    if curved && !proportional_end {
+        let snapshot = rules.clone();
+        let rule = explicit(&group, |size| {
+            let d = point_deltas(poly, Some(&snapshot), &group, size)?;
+            let bump = snapshot
+                .curves
+                .get(edge)
+                .map_or(DVec2::ZERO, |r| r.delta(&group, size));
+            Ok(d[i].lerp(d[j], u) + bump * (4. * u * (1. - u)))
+        })?;
+        if let Some(rule) = rule {
+            rules.points.insert(name.to_string(), rule);
+        }
+    } else {
+        rules.proportional.insert(name.to_string());
+    }
+    if curved && let Some(rule) = rules.curves.get(edge).cloned() {
+        rules.curves.insert(edge.to_string(), scaled(&rule, u * u));
+        rules
+            .curves
+            .insert(name.to_string(), scaled(&rule, (1. - u) * (1. - u)));
+    }
+    Ok(())
+}
+
+/// Rules for new points on the straight boundary `edge` of `poly` (the outline before they were
+/// added), each named and placed at a share of the boundary's length: grade points growing as
+/// the boundary does there in every size, so each size keeps them on its boundary.
+pub fn rules_for_points_on_edge(
+    grading: &mut Grading,
+    panel: &str,
+    poly: &PolygonPattern,
+    edge: &str,
+    points: &[(String, f64)],
+) -> Result<(), String> {
+    let Some((rules, group)) = rules_of(grading, panel) else {
+        return Ok(());
+    };
+    for (name, _) in points {
+        forget(rules, name);
+    }
+    let i = poly
+        .edges
+        .iter()
+        .position(|e| e == edge)
+        .ok_or("Boundary not found")?;
+    let j = (i + 1) % poly.points.len();
+    let snapshot = rules.clone();
+    for (name, t) in points {
+        let rule = explicit(&group, |size| {
+            let d = point_deltas(poly, Some(&snapshot), &group, size)?;
+            Ok(d[i].lerp(d[j], *t))
+        })?;
+        if let Some(rule) = rule {
+            rules.points.insert(name.clone(), rule);
+        }
+    }
+    Ok(())
+}
+
+/// Rules after the point starting `outgoing` is removed and `incoming` runs on over it. Its own
+/// rule goes with it. When the joined boundary is one cubic through the removed point at
+/// parameter `t`, the joined curve gets the curve rule that makes it pass where the removed point
+/// grew to in every size; on a straight join a growth off the straight line is lost.
+pub fn rules_after_join(
+    grading: &mut Grading,
+    panel: &str,
+    poly: &PolygonPattern,
+    incoming: &str,
+    outgoing: &str,
+    curve_t: Option<f64>,
+) -> Result<(), String> {
+    let Some((rules, group)) = rules_of(grading, panel) else {
+        return Ok(());
+    };
+    let n = poly.points.len();
+    let point = poly
+        .edges
+        .iter()
+        .position(|e| e == outgoing)
+        .ok_or("Boundary not found")?;
+    let (previous, next) = ((point + n - 1) % n, (point + 1) % n);
+    if let Some(t) = curve_t {
+        let snapshot = rules.clone();
+        let rule = explicit(&group, |size| {
+            let d = point_deltas(poly, Some(&snapshot), &group, size)?;
+            Ok((d[point] - d[previous].lerp(d[next], t)) / (4. * t * (1. - t)))
+        })?;
+        match rule {
+            Some(rule) => rules.curves.insert(incoming.to_string(), rule),
+            None => rules.curves.remove(incoming),
+        };
+    }
+    rules.points.remove(outgoing);
+    rules.proportional.remove(outgoing);
+    rules.curves.remove(outgoing);
+    Ok(())
+}
+
+/// Move the notch rules of `panel` with their notches: `to(edge, at)` gives a notch's new
+/// boundary and place, or `None` when it stays.
+pub fn remap_notch_rules(
+    grading: &mut Grading,
+    panel: &str,
+    to: impl Fn(&str, f64) -> Option<(String, f64)>,
+) {
+    if let Some(rules) = grading.panels.get_mut(panel) {
+        for rule in &mut rules.notches {
+            if let Some((edge, at)) = to(&rule.edge, rule.at) {
+                rule.edge = edge;
+                rule.at = at;
+            }
+        }
+    }
+}

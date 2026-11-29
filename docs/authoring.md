@@ -36,8 +36,17 @@ ordinary Save/Open; it resets the edited cloth's simulation caches.
 This is a **cut-and-sewn dart**, not an uncut fold model or a guarantee of fit.
 Intake is 3–150 mm and depth is 8–500 mm; the source must be at least 20 mm
 long and the intake must stay beyond its 1% end margins. Curved or target-length
-boundaries, already sewn boundaries (including chain tails), linked mirrors,
-and panels with holes or internal lines are currently unsupported. The numeric
+boundaries, linked mirrors and panels with holes or internal lines are currently
+unsupported. The `DartCutSew` command also accepts an already sewn boundary
+(including chain tails): each seam on it is cut at the mouth, keeping its id on
+one part and giving the other part a derived `<seam>_part_<n>` id with the same
+stiffness, ease, strength, fold and active state. Both parts keep equal lengths;
+the other side's stretch facing the mouth (as long as the intake) is left
+unsewn. A seam with a tear or zipper, or a notch in or within 1 mm of the
+mouth, refuses the dart. Notches, the allowance, length points of measure and
+grade rules move to the boundary after the mouth; the three new points grow as
+the boundary does in every size. The inspector's dart dialog still offers only
+unsewn boundaries. The numeric
 preview does not certify that the apex or legs fit inside a concave panel:
 Apply performs that whole-contour validation. No mesh is compiled per repaint.
 
@@ -171,7 +180,7 @@ Reopen with `scripts/start-atelier.ps1 -ProjectPath output/atelier/fitting-proje
 
 Optional `curves`, `holes`, `lines`, `layout_2d` and `layout_rotation_degrees` fields extend existing templates; old v1/v2 files still load. Empty geometry extensions are omitted when serialized. Both layout fields are excluded from physical cache signatures and physical-change comparisons. The angle defaults to zero and zero is omitted when serialized, preserving historical cache signatures. JSON uses exact floating-point round trips so near-degenerate Delaunay decisions do not change on reload. Curve intersection validation applies to the sampled contour, not an exact algebraic intersection proof.
 
-A v2 polygon may also carry `target_lengths`: a map from each stable boundary identifier to its required length in metres, empty and omitted when no target is set. A target is a 2D specification. It is shown as a measured-versus-target deviation and is applied to the rest contour only by an explicit **Target length** action in the inspector; opening or reloading a document never resizes a piece. Values that are missing, non-finite or non-positive are reported and treated as no target. Setting a boundary's target refuses a later split or point deletion on that boundary until the target is cleared, so a specification can never be silently re-pointed at a shorter edge. Stored targets are excluded from the physical-change comparison (`same_physics`), so setting or clearing one cannot disturb the drape; only applying a different required length moves the rest contour and resets the caches.
+A v2 polygon may also carry `target_lengths`: a map from each stable boundary identifier to its required length in metres, empty and omitted when no target is set. A target is a 2D specification. It is shown as a measured-versus-target deviation and is applied to the rest contour only by an explicit **Target length** action in the inspector; opening or reloading a document never resizes a piece. Values that are missing, non-finite or non-positive are reported and treated as no target. Splitting a targeted boundary shares its target between the halves in proportion to their lengths; deleting the point between two targeted boundaries adds their targets. Deleting a point between a targeted and an untargeted boundary is refused, so a specification is never silently re-pointed at a different length. Stored targets are excluded from the physical-change comparison (`same_physics`), so setting or clearing one cannot disturb the drape; only applying a different required length moves the rest contour and resets the caches.
 
 The explicit native smoke (GPU window, outside ordinary CPU CI) is:
 
@@ -204,7 +213,39 @@ Implementation: `authoring/clipboard.rs` and `Command::{Paste,LayoutGroup}` own 
 ### Existing numeric tools
 
 Adapted from FireflyTheReal / julienfoss; see [provenance and integration fixes](firefly-integration.md).
-In Edit, Shift-click contour points to select several. Drag a selected point or use arrow keys (1 mm; Shift: 10 mm). Numeric coordinates and rectangle dimensions are in the inspector. The nearby + badge splits an unsewn boundary at sampled material arclength; Delete removes a straight, unsewn, untargeted point. Clear an affected seam or target before changing its boundary identity. Internal sewing paths remain separate from outer-contour point selection.
+In Edit, Shift-click contour points to select several. Drag a selected point or use arrow keys (1 mm; Shift: 10 mm). Numeric coordinates and rectangle dimensions are in the inspector. The nearby + badge splits a boundary at sampled material arclength, sewn or not; Delete removes a point. See [Editing sewn boundaries](#editing-sewn-boundaries) for what both do to seams, notches, targets and grading. Internal sewing paths remain separate from outer-contour point selection.
+
+### Editing sewn boundaries
+
+`SplitBoundary`, `RemovePoint` and `DartCutSew` work on boundaries that carry seams
+(1:1, M:N chains, reversed, partial or eased), notches, allowances, target lengths,
+grade rules and points of measure, all inside the one `apply` transaction: an error
+leaves the document unchanged and undo restores it exactly.
+
+- **Seams** keep their id, direction, ease policy and interior correspondences. A
+  split turns each reference into two consecutive ones (a longer chain, in sewing
+  order); a deletion joins them again. The sewn length on each side is unchanged.
+  On a sewn curve the two halves are flattened separately, which would move the
+  sampled length by up to some hundredths of a millimetre, so one half's outer
+  handle is nudged by a few times that (the joint keeps its tangent and the
+  curve moves by at most the 0.25 mm flattening tolerance) until the sum is exact
+  again; a split where no such nudge does it is refused.
+- **Deleting a point** on sewn, notched or targeted boundaries requires the point
+  to lie on the straight line through its neighbours (within 1 µm) or on the single
+  cubic the two curves are halves of (within the 0.25 mm flattening tolerance); the
+  joined curve is nudged the same way to keep the length. Different allowances on the two boundaries, or a
+  point of measure that uses only one of them or starts at the point, refuse it.
+- **Notches** keep their arclength from the boundary start, so their material
+  position is unchanged on straight boundaries and within the flattening tolerance
+  on curves. Notch rules move with their notch; their mode is kept, so a
+  fixed-from-the-end notch now counts from the end of its half.
+- **Grading**: on a straight boundary the new point is proportional, which puts it
+  on the boundary in every size. On a curve between two grade points it becomes a
+  grade point growing to where the graded curve passes at its parameter `u`, and
+  the curve rule is shared as `u²` and `(1-u)²` of it; next to a proportional point
+  it is proportional, which keeps the neighbours exact and the curve approximate.
+  Deleting a point drops its rule; on a curve its growth becomes the joined curve's
+  rule, on a straight line a growth off the line is lost.
 
 The inspector and board share the selected boundary's target length. Applying it changes rest geometry; clearing it removes only metadata. Dimensions scale the rectangle's holes and internal paths as well. All commands remain transactional and undoable.
 

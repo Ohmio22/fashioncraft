@@ -386,3 +386,17 @@ fn cli_project_mode_reads_rest_template_without_loading_avatar() {
     assert!(!output.status.success());
     assert!(output.stdout.is_empty());
 }
+
+#[test]
+fn seam_settings_kept_by_id_do_not_break_the_report() {
+    let mut t = GarmentTemplate::two_panel_demo();
+    let id = t.seams[0].id.clone();
+    t.seam_strengths.insert(id.clone(), 2.);
+    t.seam_tears.insert(id.clone(), vec![[0.2, 0.3]]);
+    t.inactive_seams.insert(id.clone());
+    t.seam_folds.insert(id, Default::default());
+    t.compile().unwrap();
+    let a = report(&t).unwrap();
+    assert!(a.valid);
+    close(a.seams[0].lengths_m.unwrap()[0], 0.6);
+}
