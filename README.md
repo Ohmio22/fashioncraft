@@ -177,6 +177,10 @@ MCP clients can drive FashionCraft too. Turn on **Settings › AI agents › Let
 FashionCraft** and copy the entry shown there into Claude Desktop, Claude Code, Cursor or another
 MCP client. See [AI agents and the Assistant](docs/agents.md).
 
+Without a window, `fashioncraft-pipeline mcp` turns a DXF-AAMA/ASTM pattern into a draped garment
+on the CPU: import, arrange on an avatar, sew, drape, preview and export OBJ, FBX, glTF and
+DXF-AAMA. See [the headless pipeline](docs/pipeline-mcp.md).
+
 ## File formats
 
 | Data | Opens | Saves or exports |
